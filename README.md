@@ -4,13 +4,13 @@ Pregúntale a tu IA por tu Blackboard como se lo preguntarías a un compañero:
 
 - «¿Qué tengo que entregar esta semana?»
 - «¿Se me ha pasado alguna entrega?»
-- «¿Qué ha dicho el profesor de Micro en los anuncios?»
-- «¿Qué nota tengo en Econometría y qué me comentó el profesor?»
-- «Resúmeme las diapositivas del tema 3 de Macro.»
+- «¿Qué ha dicho la profesora de Historia en los anuncios?»
+- «¿Qué nota tengo en Estadística y qué me comentó el profesor?»
+- «Resúmeme las diapositivas del tema 3 de Química.»
 
-Funciona con **Claude** (app de escritorio y Claude Code), **ChatGPT y Codex** (app de escritorio, Codex CLI y la
-extensión), **Gemini CLI**, **GitHub Copilot** (VS Code y Copilot CLI), **Cursor**, **Windsurf** y **LM Studio**.
-En las versiones web y de móvil no funciona, porque el conector se ejecuta en tu ordenador.
+Funciona con **Claude** (app de escritorio y Claude Code), **Codex** de OpenAI (app, CLI y extensión),
+**Gemini CLI**, **GitHub Copilot** (VS Code y Copilot CLI), **Cursor**, **Windsurf** y **LM Studio**. En las
+versiones web y de móvil de las IAs no funciona, porque el conector se ejecuta en tu ordenador.
 
 Sirve para **cualquier universidad que use Blackboard Learn** (Ultra u Original). Si tu campus virtual
 es Moodle, Canvas u otro, no sirve.
@@ -38,12 +38,12 @@ curl -LsSf https://raw.githubusercontent.com/eldemee/blackboard-learn-mcp/main/i
 
 El instalador lo hace todo solo:
 
-1. Instala [uv](https://docs.astral.sh/uv/), que se encarga de Python, si no lo tienes.
+1. Si no lo tienes, instala [uv](https://docs.astral.sh/uv/), la herramienta que se encarga de Python.
 2. Instala el conector.
-3. Lo añade a todas las IAs que encuentre en tu ordenador. Antes de cambiar sus ajustes guarda una copia
+3. Lo añade a todas las IAs que encuentre en tu ordenador. Antes de cambiar sus ajustes, guarda una copia
    (`.antes-blackboard-mcp.bak`), y no toca otros conectores.
 4. Te pide **la dirección de tu Blackboard**: entra en el campus virtual de tu universidad con el navegador,
-   copia la dirección de arriba y pégala. Por ejemplo, `ev.us.es` en la Universidad de Sevilla.
+   copia la dirección que aparece arriba y pégala. Por ejemplo, `ev.us.es` en la Universidad de Sevilla.
 5. Te ofrece iniciar sesión: se abre una ventana del navegador con la página de tu universidad y entras con tu
    usuario y contraseña de siempre.
 
@@ -54,8 +54,8 @@ Al terminar, **cierra y vuelve a abrir tu IA** para que cargue el conector.
 1. **Descarga** el archivo `blackboard.mcpb` de la página [Releases](../../releases/latest).
 2. En la app de Claude, pulsa `Ctrl + ,` (en Mac, `Cmd + ,`) y entra en **Desktop app → Extensions**.
    **Arrastra** ahí el archivo. (Otra forma: **Advanced settings → Install extension** y eliges el archivo.)
-3. Pulsa **Install**. Avisa de que tendrá acceso a tu ordenador y de que Anthropic no ha revisado quién la ha
-   hecho, como con cualquier extensión que no sea oficial. La primera vez tarda un par de minutos.
+3. Pulsa **Install**. Claude avisará de que la extensión tendrá acceso a tu ordenador y de que no está
+   verificada, como pasa con cualquier extensión que no sea oficial. La primera vez tarda un par de minutos.
 4. Pega **la dirección de tu Blackboard**, por ejemplo `ev.us.es`.
 
 ## Usarlo
@@ -67,7 +67,7 @@ Abre un chat nuevo y pregunta, por ejemplo, **«¿Qué tareas tengo en Blackboar
 - **Cuando haga falta entrar**, se abre una ventana del navegador con la página de tu universidad. Si no la ves,
   mira en la barra de tareas. Entra con tu usuario y contraseña de siempre; la ventana se cierra sola. Después
   escribe a la IA **«listo»**.
-- La IA te pedirá permiso para usar cada herramienta. Pulsa **Permitir**, o **Permitir siempre**.
+- La IA puede pedirte permiso para usar cada herramienta: pulsa **Permitir** (o **Permitir siempre**).
 - **La sesión caduca** tras unas horas sin usarla. Cuando pase, se abre otra vez la ventana para que vuelvas a
   entrar.
 - **Cambiar de universidad:** dile a la IA «mi Blackboard ahora es …». En la extensión de Claude Desktop, la
@@ -96,7 +96,7 @@ Abre un chat nuevo y pregunta, por ejemplo, **«¿Qué tareas tengo en Blackboar
 - **«Falta la dirección de Blackboard»:** dile a la IA la dirección de tu campus virtual, por ejemplo «mi
   Blackboard es ev.us.es».
 - **«No parece un Blackboard»** o **«No se puede conectar»:** revisa la dirección y tu conexión a internet.
-- **No ves la ventana para entrar:** mira en la barra de tareas o detrás de Claude.
+- **No ves la ventana para entrar:** mira en la barra de tareas o detrás de la ventana de tu IA.
 - **Cerrar la sesión o empezar de cero:** dile a la IA «cierra la sesión de Blackboard». También puedes borrar
   la carpeta `.blackboard-mcp` de tu carpeta de usuario (en Windows, `C:\Users\TuNombre\.blackboard-mcp`; en Mac
   está oculta: en Finder, pulsa `Cmd + Mayús + .` para verla).
@@ -123,7 +123,7 @@ Abre un chat nuevo y pregunta, por ejemplo, **«¿Qué tareas tengo en Blackboar
 - Es un proyecto independiente: **no tiene relación con Blackboard, Anthology ni ninguna universidad.**
   Blackboard es una marca de su titular.
 
-Probado en la Universidad de Sevilla con Windows. En otras universidades y en Mac debería funcionar igual,
+Probado con Windows en la Universidad de Sevilla. Con otras universidades y en Mac debería funcionar igual,
 pero aún no se ha probado: si lo usas, cuéntalo en [Issues](../../issues).
 
 ---
@@ -132,7 +132,8 @@ pero aún no se ha probado: si lo usas, cuéntalo en [Issues](../../issues).
 
 El instalador deja el programa `blackboard-learn-mcp` en la carpeta que indica `uv tool dir --bin` (normalmente
 `~/.local/bin`). Cualquier IA que admita servidores MCP locales (stdio) puede usarlo: el comando es la ruta
-completa de `blackboard-learn-mcp` (en Windows, `blackboard-learn-mcp.exe`), sin argumentos. Por ejemplo, en Claude Code:
+completa de `blackboard-learn-mcp` (en Windows, `blackboard-learn-mcp.exe`), sin argumentos. Por ejemplo, en
+Claude Code:
 
 ```bash
 claude mcp add --scope user blackboard -- ~/.local/bin/blackboard-learn-mcp
@@ -163,7 +164,7 @@ la API de Blackboard con la sesión del navegador, `login.py` abre la ventana pa
 
 Ask your AI about your Blackboard Learn courses: deadlines, announcements, grades, course content, and the text
 of PDF, PowerPoint and Word files. It works with any university that uses Blackboard Learn, and with Claude
-(desktop and Claude Code), ChatGPT/Codex, Gemini CLI, GitHub Copilot (VS Code and CLI), Cursor, Windsurf and
+(desktop and Claude Code), OpenAI Codex, Gemini CLI, GitHub Copilot (VS Code and CLI), Cursor, Windsurf and
 LM Studio. It is read-only and does not download videos or class recordings.
 
 **Install:** on Windows, run `irm https://raw.githubusercontent.com/eldemee/blackboard-learn-mcp/main/instalar.ps1 | iex`

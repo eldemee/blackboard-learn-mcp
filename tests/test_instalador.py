@@ -13,6 +13,8 @@ from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+# Las pruebas usan su propia carpeta de datos, nunca la del usuario
+os.environ.setdefault("BLACKBOARD_DATA_DIR", tempfile.mkdtemp(prefix="blackboard-pruebas-"))
 
 from blackboard_mcp import config, instalador, server
 

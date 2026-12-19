@@ -90,7 +90,7 @@ def fmt_date(value):
 
 
 def short_course_name(name):
-    """'202627-Microeconomía II (Grupos 1, 2)-Grado en Economía' -> 'Microeconomía II'."""
+    """'202627-Química Orgánica (Grupos 1, 2)-Grado en Química' -> 'Química Orgánica'."""
     short = re.sub(r"^\d{6}-", "", name or "")
     short = re.sub(r"\s*\(Grupos?\b[^)]*\)", "", short)
     short = re.sub(r"-(Grado|Doble Grado|Máster|Master|Programa)\b.*$", "", short)
@@ -105,7 +105,7 @@ def _curso_academico(prefijo):
 def _current_courses(courses):
     """Cursos del año académico actual.
 
-    Si los códigos empiezan por el curso académico (Sevilla: '202627-...'), se queda con el
+    Si los códigos empiezan por el curso académico (por ejemplo, '202627-...'), se queda con el
     más reciente; si no, con los creados en los últimos diez meses.
     """
     years = [m.group(1) for c in courses if (m := re.match(r"(\d{6})-", c["id"]))]

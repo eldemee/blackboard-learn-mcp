@@ -10,6 +10,8 @@ from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+# Las pruebas usan su propia carpeta de datos, nunca la del usuario
+os.environ.setdefault("BLACKBOARD_DATA_DIR", tempfile.mkdtemp(prefix="blackboard-pruebas-"))
 
 import httpx
 
@@ -58,7 +60,7 @@ class Direccion(unittest.TestCase):
 
 class Destino(unittest.TestCase):
     def test_vacia_va_a_descargas(self):
-        self.assertEqual(config.carpeta_destino("", "Micro"), (Path.home() / "Downloads" / "Micro").resolve())
+        self.assertEqual(config.carpeta_destino("", "Química"), (Path.home() / "Downloads" / "Química").resolve())
 
     def test_relativa_va_dentro_de_descargas(self):
         self.assertEqual(config.carpeta_destino("Apuntes/Tema 1"),
@@ -248,12 +250,12 @@ class SinVideosNiProgramas(unittest.IsolatedAsyncioTestCase):
                 {"name": "tema1.pdf", "url": f"{BASE}/bbcswebdav/1", "mime_type": "application/pdf"},
                 {"name": "clase.mp4", "url": f"{BASE}/bbcswebdav/2", "mime_type": "video/mp4"},
                 {"name": "Grabación sesión 3.zip", "url": f"{BASE}/bbcswebdav/3", "mime_type": ""},
-                {"name": "Economía de los videojuegos.pdf", "url": f"{BASE}/bbcswebdav/4", "mime_type": ""},
+                {"name": "Historia de los videojuegos.pdf", "url": f"{BASE}/bbcswebdav/4", "mime_type": ""},
                 {"name": "Zoom-in del tema 2.pptx", "url": f"{BASE}/bbcswebdav/5", "mime_type": ""},
             ]},
         ])
         nombres = [e["name"] for e in await c.get_course_downloadables("_1_1")]
-        self.assertEqual(nombres, ["tema1.pdf", "Economía de los videojuegos.pdf", "Zoom-in del tema 2.pptx"])
+        self.assertEqual(nombres, ["tema1.pdf", "Historia de los videojuegos.pdf", "Zoom-in del tema 2.pptx"])
         await c.close()
 
 
@@ -261,9 +263,9 @@ class Cursos(unittest.TestCase):
     def curso(self, codigo, creado):
         return {"id": codigo, "_creado": creado}
 
-    def test_curso_academico_de_sevilla(self):
-        cursos = [self.curso("202526-Micro", "2025-09-01T00:00:00Z"), self.curso("202627-Macro", "2026-09-01T00:00:00Z")]
-        self.assertEqual([c["id"] for c in bc._current_courses(cursos)], ["202627-Macro"])
+    def test_curso_academico(self):
+        cursos = [self.curso("202526-Historia", "2025-09-01T00:00:00Z"), self.curso("202627-Química", "2026-09-01T00:00:00Z")]
+        self.assertEqual([c["id"] for c in bc._current_courses(cursos)], ["202627-Química"])
 
     def test_periodos_tipo_banner_no_se_confunden(self):
         reciente = "2026-09-01T00:00:00Z"
@@ -288,7 +290,7 @@ class Paginas(unittest.IsolatedAsyncioTestCase):
 class Tareas(unittest.TestCase):
     def test_entrega_vencida_sin_estado_sale_como_vencida(self):
         self.assertEqual(bc._grade_status({"status": "InProgress"}, True), "sin entregar")
-        tareas = [{"asignatura": "Micro", "titulo": "Práctica", "fecha": "2020-01-01T00:00:00Z", "tipo": "",
+        tareas = [{"asignatura": "Química", "titulo": "Práctica", "fecha": "2020-01-01T00:00:00Z", "tipo": "",
                    "entrega": True, "estado": "sin entregar", "internal_id": "_1_1"}]
         self.assertIn("Vencidas sin entregar", server._fmt_tasks(tareas))
 

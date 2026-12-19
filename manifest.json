@@ -84,7 +84,7 @@
     },
     {
       "name": "descargar_archivo",
-      "description": "Descarga un archivo del curso"
+      "description": "Descarga un archivo del curso a tu carpeta de Descargas"
     },
     {
       "name": "listar_descargables_curso",
@@ -104,7 +104,7 @@
     },
     {
       "name": "configurar_blackboard",
-      "description": "Guarda la dirección de tu Blackboard (o la cambia de universidad)"
+      "description": "Guarda o cambia la dirección de tu Blackboard"
     }
   ],
   "compatibility": {

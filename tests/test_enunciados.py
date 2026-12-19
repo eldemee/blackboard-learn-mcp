@@ -1,9 +1,13 @@
+import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+# Las pruebas usan su propia carpeta de datos, nunca la del usuario
+os.environ.setdefault("BLACKBOARD_DATA_DIR", tempfile.mkdtemp(prefix="blackboard-pruebas-"))
 
 from blackboard_mcp import server
 from blackboard_mcp.blackboard_client import BlackboardClient
@@ -13,7 +17,7 @@ class Enunciados(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.client = BlackboardClient.__new__(BlackboardClient)
         self.client.base_url = "https://campus.example"
-        self.client._course = AsyncMock(return_value={"asignatura": "Micro"})
+        self.client._course = AsyncMock(return_value={"asignatura": "Química"})
         self.client._results = AsyncMock()
         self.handler = "resource/x-bb-asmt-test-link"
 
@@ -44,7 +48,7 @@ class Enunciados(unittest.IsolatedAsyncioTestCase):
         tree = await self.client.get_course_content_tree("_1_1")
         self.assertEqual(tree[0]["enunciado"], "")
         self.assertNotIn("enunciado", tree[1])
-        self.assertIn("Sin texto", server._fmt_content("Micro", tree))
+        self.assertIn("Sin texto", server._fmt_content("Química", tree))
 
     async def test_instrucciones_en_carpeta_con_adjunto(self):
         self.client._results.side_effect = [

@@ -199,7 +199,7 @@ def _aplicaciones(comando):
     return {
         "Claude Desktop": archivo(base / "Claude/claude_desktop_config.json"),
         "Claude Code": claude,
-        "Codex (ChatGPT)": codex,
+        "Codex": codex,
         "Gemini CLI": archivo(home / ".gemini/settings.json"),
         "Cursor": archivo(home / ".cursor/mcp.json"),
         "Windsurf": archivo(home / ".codeium/windsurf/mcp_config.json"),
@@ -313,7 +313,7 @@ def instalar(args):
     resumen, encontradas, fallo = _cambiar_apps(str(Path(comando).expanduser().absolute()))
     if not encontradas:
         print(*resumen, sep="\n")
-        print("Instala primero una IA (Claude, ChatGPT/Codex, Gemini CLI, VS Code...) "
+        print("Instala primero una IA (Claude, Codex, Gemini CLI, VS Code...) "
               "y vuelve a ejecutar el instalador.")
         return 1
     interactivo = "--sin-preguntas" not in opciones and sys.stdin.isatty()

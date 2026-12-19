@@ -1,7 +1,7 @@
 [project]
 name = "blackboard-learn-mcp"
 version = "1.1.0"
-description = "Conector MCP para que tu IA (Claude, ChatGPT/Codex, Gemini, Copilot...) lea tu Blackboard Learn: tareas, anuncios, notas y apuntes."
+description = "Conector MCP para que tu IA (Claude, Codex, Gemini, Copilot...) lea tu Blackboard Learn: tareas, anuncios, notas y apuntes."
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.10"
