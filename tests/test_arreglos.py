@@ -469,3 +469,9 @@ class ArbolDelCurso(unittest.IsolatedAsyncioTestCase):
         titulos, avisos = await self._arbol(403)
         self.assertEqual(titulos, ["Tema 1", "Apuntes", "Guía"])
         self.assertTrue(any("Guía" in a and "resto del curso" in a for a in avisos), avisos)
+
+
+class NavegadorDeInicioDeSesion(unittest.TestCase):
+    def test_edge_sin_aviso_de_no_sandbox(self):
+        from blackboard_mcp.login import _OPCIONES
+        self.assertIs(_OPCIONES.get("chromium_sandbox"), True)

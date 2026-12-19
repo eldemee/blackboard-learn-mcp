@@ -34,6 +34,8 @@ _OPCIONES = {
     # Sin el aviso de "navegador automatizado", que algunas páginas de inicio de sesión rechazan
     "ignore_default_args": ["--enable-automation"],
     "args": ["--disable-blink-features=AutomationControlled"],
+    # Sin esto Playwright añade --no-sandbox y Edge enseña una barra de «riesgo de seguridad»
+    "chromium_sandbox": True,
 }
 
 
