@@ -1,0 +1,10 @@
+# Nunca al repositorio: sesiones, perfiles del navegador, descargas y entornos
+session*.json
+perfil-navegador/
+cache/
+*.pem
+.venv/
+__pycache__/
+*.pyc
+*.mcpb
+dist/

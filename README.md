@@ -1,0 +1,181 @@
+# Blackboard para tu IA
+
+Pregúntale a tu IA por tu Blackboard como se lo preguntarías a un compañero:
+
+- «¿Qué tengo que entregar esta semana?»
+- «¿Se me ha pasado alguna entrega?»
+- «¿Qué ha dicho el profesor de Micro en los anuncios?»
+- «¿Qué nota tengo en Econometría y qué me comentó el profesor?»
+- «Resúmeme las diapositivas del tema 3 de Macro.»
+
+Funciona con **Claude** (app de escritorio y Claude Code), **ChatGPT y Codex** (app de escritorio, Codex CLI y la
+extensión), **Gemini CLI**, **GitHub Copilot** (VS Code y Copilot CLI), **Cursor**, **Windsurf** y **LM Studio**.
+En las versiones web y de móvil no funciona, porque el conector se ejecuta en tu ordenador.
+
+Sirve para **cualquier universidad que use Blackboard Learn** (Ultra u Original). Si tu campus virtual
+es Moodle, Canvas u otro, no sirve.
+
+**Solo lee:** no entrega tareas, no escribe nada en Blackboard y no descarga vídeos ni grabaciones de clase.
+
+---
+
+## Instalarlo (un comando, unos 2 minutos)
+
+Instala antes la IA que vayas a usar. Después:
+
+**En Windows:** abre **PowerShell** (pulsa la tecla Windows, escribe `PowerShell` y pulsa Intro), pega esta línea y
+pulsa Intro:
+
+```powershell
+irm https://raw.githubusercontent.com/eldemee/blackboard-learn-mcp/main/instalar.ps1 | iex
+```
+
+**En Mac:** abre la app **Terminal**, pega esta línea y pulsa Intro:
+
+```sh
+curl -LsSf https://raw.githubusercontent.com/eldemee/blackboard-learn-mcp/main/instalar.sh | sh
+```
+
+El instalador lo hace todo solo:
+
+1. Instala [uv](https://docs.astral.sh/uv/), que se encarga de Python, si no lo tienes.
+2. Instala el conector.
+3. Lo añade a todas las IAs que encuentre en tu ordenador. Antes de cambiar sus ajustes guarda una copia
+   (`.antes-blackboard-mcp.bak`), y no toca otros conectores.
+4. Te pide **la dirección de tu Blackboard**: entra en el campus virtual de tu universidad con el navegador,
+   copia la dirección de arriba y pégala. Por ejemplo, `ev.us.es` en la Universidad de Sevilla.
+5. Te ofrece iniciar sesión: se abre una ventana del navegador con la página de tu universidad y entras con tu
+   usuario y contraseña de siempre.
+
+Al terminar, **cierra y vuelve a abrir tu IA** para que cargue el conector.
+
+### Solo Claude Desktop, sin usar la terminal
+
+1. **Descarga** el archivo `blackboard.mcpb` de la página [Releases](../../releases/latest).
+2. En la app de Claude, pulsa `Ctrl + ,` (en Mac, `Cmd + ,`) y entra en **Desktop app → Extensions**.
+   **Arrastra** ahí el archivo. (Otra forma: **Advanced settings → Install extension** y eliges el archivo.)
+3. Pulsa **Install**. Avisa de que tendrá acceso a tu ordenador y de que Anthropic no ha revisado quién la ha
+   hecho, como con cualquier extensión que no sea oficial. La primera vez tarda un par de minutos.
+4. Pega **la dirección de tu Blackboard**, por ejemplo `ev.us.es`.
+
+## Usarlo
+
+Abre un chat nuevo y pregunta, por ejemplo, **«¿Qué tareas tengo en Blackboard?»**
+
+- Si no le has dado la dirección de tu Blackboard, la IA te la preguntará. También puedes decírsela tú: «mi
+  Blackboard es ev.us.es».
+- **Cuando haga falta entrar**, se abre una ventana del navegador con la página de tu universidad. Si no la ves,
+  mira en la barra de tareas. Entra con tu usuario y contraseña de siempre; la ventana se cierra sola. Después
+  escribe a la IA **«listo»**.
+- La IA te pedirá permiso para usar cada herramienta. Pulsa **Permitir**, o **Permitir siempre**.
+- **La sesión caduca** tras unas horas sin usarla. Cuando pase, se abre otra vez la ventana para que vuelvas a
+  entrar.
+- **Cambiar de universidad:** dile a la IA «mi Blackboard ahora es …». En la extensión de Claude Desktop, la
+  dirección se cambia en `Ctrl + ,` → Desktop app → Extensions → Blackboard.
+
+### Qué puede hacer
+
+| Pídele… | Herramienta |
+|---|---|
+| Entregas y fechas, con su estado: sin entregar, entregada o corregida | `ver_tareas` |
+| Anuncios de los profesores, con los adjuntos | `ver_anuncios` |
+| Tus notas, con los comentarios del profesor | `ver_notas` |
+| Qué hay en un curso: carpetas, actividades y archivos | `ver_contenido_curso` |
+| Las instrucciones de una tarea | `ver_enunciados` |
+| Leer un PDF, un PowerPoint `.pptx` (con las notas del orador) o un Word `.docx` | `leer_archivo` |
+| Un resumen de cómo vas | `resumen` |
+| Tus cursos, los profesores con su email y tu perfil | `listar_cursos`, `ver_profesores`, `mi_perfil` |
+| Descargar apuntes y diapositivas a tu carpeta de Descargas (sin vídeos) | `descargar_archivo`, `descargar_materiales_curso` |
+| Guardar o cambiar la dirección de tu Blackboard | `configurar_blackboard` |
+| Entrar con otra cuenta o cerrar la sesión | `iniciar_sesion`, `cerrar_sesion` |
+
+## Si algo falla
+
+- **La IA no ve el conector:** ciérrala del todo y vuelve a abrirla. Si sigue sin verlo, vuelve a ejecutar el
+  comando de instalación: al final dice en qué IAs lo ha añadido.
+- **«Falta la dirección de Blackboard»:** dile a la IA la dirección de tu campus virtual, por ejemplo «mi
+  Blackboard es ev.us.es».
+- **«No parece un Blackboard»** o **«No se puede conectar»:** revisa la dirección y tu conexión a internet.
+- **No ves la ventana para entrar:** mira en la barra de tareas o detrás de Claude.
+- **Cerrar la sesión o empezar de cero:** dile a la IA «cierra la sesión de Blackboard». También puedes borrar
+  la carpeta `.blackboard-mcp` de tu carpeta de usuario (en Windows, `C:\Users\TuNombre\.blackboard-mcp`; en Mac
+  está oculta: en Finder, pulsa `Cmd + Mayús + .` para verla).
+- **Un enlace no se abre:** solo lee y descarga archivos de tu Blackboard. Los enlaces a otras webs (YouTube,
+  artículos...) ábrelos en el navegador.
+- **Un PowerPoint o un Word antiguo (`.ppt`, `.doc`) no se lee:** ábrelo y guárdalo como `.pptx` o `.docx`, o pásalo
+  a PDF.
+- **Otro error:** abre una incidencia en [Issues](../../issues) con el mensaje que te ha dado. Quita antes tus
+  datos personales.
+
+## Privacidad y uso responsable
+
+- **Tu contraseña la escribes tú** en la web de tu universidad. El conector no la ve ni la guarda.
+- **La sesión se guarda solo en tu ordenador**, en la carpeta `.blackboard-mcp`, y solo se envía a tu Blackboard
+  (siempre cifrada, por https), nunca a otras webs. En esa carpeta también quedan el navegador que recuerda tu inicio
+  de sesión y una copia de los archivos que la IA ha leído. Para borrarlo todo, pídele a la IA que cierre la sesión.
+- **Solo toca tu Blackboard:** no lee ni descarga nada de otras webs, no descarga programas y solo guarda archivos
+  dentro de tu carpeta de usuario.
+- Lo que preguntas y lo que el conector lee de Blackboard pasa por la IA que uses, como el resto de tus conversaciones.
+- **Los materiales son de sus autores.** Lo que leas o descargues es para tu uso personal. No lo compartas sin su
+  permiso. Por eso tampoco descarga vídeos ni grabaciones de clase.
+- Usarlo no te exime de cumplir las normas de tu universidad. Si tienes dudas, pregunta al servicio de
+  informática de tu universidad.
+- Es un proyecto independiente: **no tiene relación con Blackboard, Anthology ni ninguna universidad.**
+  Blackboard es una marca de su titular.
+
+Probado en la Universidad de Sevilla con Windows. En otras universidades y en Mac debería funcionar igual,
+pero aún no se ha probado: si lo usas, cuéntalo en [Issues](../../issues).
+
+---
+
+## Otras IAs o configuración a mano (avanzado)
+
+El instalador deja el programa `blackboard-learn-mcp` en la carpeta que indica `uv tool dir --bin` (normalmente
+`~/.local/bin`). Cualquier IA que admita servidores MCP locales (stdio) puede usarlo: el comando es la ruta
+completa de `blackboard-learn-mcp` (en Windows, `blackboard-learn-mcp.exe`), sin argumentos. Por ejemplo, en Claude Code:
+
+```bash
+claude mcp add --scope user blackboard -- ~/.local/bin/blackboard-learn-mcp
+```
+
+- La dirección de Blackboard se guarda en `~/.blackboard-mcp/config.json` y la comparten todas las IAs. La
+  variable `BLACKBOARD_URL`, si la pones en la configuración de una IA, tiene prioridad.
+- La sesión también se comparte: si entras desde una IA, las demás ya la tienen.
+- `blackboard-learn-mcp entrar` abre la ventana para iniciar sesión; `blackboard-learn-mcp desinstalar` quita el
+  conector de todas las IAs, y `uv tool uninstall blackboard-learn-mcp` borra el programa.
+- Para actualizarlo, vuelve a ejecutar el comando de instalación.
+
+### Desarrollo
+
+```bash
+uv run python -m unittest discover -s tests    # pruebas
+uv build --wheel                               # el paquete que instala el comando
+npx @anthropic-ai/mcpb pack . blackboard.mcpb  # la extensión de Claude Desktop
+```
+
+El código está en `src/blackboard_mcp/`. `server.py` define las herramientas, `blackboard_client.py` habla con
+la API de Blackboard con la sesión del navegador, `login.py` abre la ventana para iniciar sesión e
+`instalador.py` añade el conector a cada IA.
+
+---
+
+## English
+
+Ask your AI about your Blackboard Learn courses: deadlines, announcements, grades, course content, and the text
+of PDF, PowerPoint and Word files. It works with any university that uses Blackboard Learn, and with Claude
+(desktop and Claude Code), ChatGPT/Codex, Gemini CLI, GitHub Copilot (VS Code and CLI), Cursor, Windsurf and
+LM Studio. It is read-only and does not download videos or class recordings.
+
+**Install:** on Windows, run `irm https://raw.githubusercontent.com/eldemee/blackboard-learn-mcp/main/instalar.ps1 | iex`
+in PowerShell; on Mac, run `curl -LsSf https://raw.githubusercontent.com/eldemee/blackboard-learn-mcp/main/instalar.sh | sh`
+in Terminal. It installs uv if needed, adds the connector to every AI app it finds, and asks for your
+Blackboard address (for example `learn.university.edu`). For Claude Desktop only, you can instead drag
+`blackboard.mcpb` from [Releases](../../releases/latest) onto Settings → Desktop app → Extensions.
+
+When you sign in, a browser window opens with your university's page; your password is never seen or stored.
+The session is stored only on your computer and is sent only to your Blackboard. This is an independent project,
+not affiliated with Blackboard, Anthology or any university.
+
+## Licencia
+
+[MIT](LICENSE)

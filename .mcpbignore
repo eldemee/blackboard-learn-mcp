@@ -1,0 +1,10 @@
+tests/
+.git/
+.github/
+.venv/
+__pycache__/
+*.pyc
+*.mcpb
+.gitignore
+.mcpbignore
+dist/

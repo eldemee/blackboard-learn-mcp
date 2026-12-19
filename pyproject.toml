@@ -1,0 +1,25 @@
+[project]
+name = "blackboard-learn-mcp"
+version = "1.1.0"
+description = "Conector MCP para que tu IA (Claude, ChatGPT/Codex, Gemini, Copilot...) lea tu Blackboard Learn: tareas, anuncios, notas y apuntes."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+dependencies = [
+    "mcp>=1.2,<2",
+    "httpx>=0.27",
+    "playwright>=1.40",
+    "pymupdf>=1.24",
+    "python-pptx>=0.6.21",
+    "python-docx>=1.0",
+]
+
+[project.scripts]
+blackboard-learn-mcp = "blackboard_mcp.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/blackboard_mcp"]
