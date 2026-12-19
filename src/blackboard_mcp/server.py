@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 import httpx
 from mcp.server.fastmcp import FastMCP
 
-from . import config, profesor
+from . import config, participacion, profesor
 from .blackboard_client import BlackboardClient, BlackboardUnavailable, SessionExpired, fmt_date, parse_date
 
 mcp = FastMCP("Blackboard")
@@ -208,7 +208,8 @@ def _fmt_announcements(items: list) -> str:
     lines = ["## Anuncios\n"]
     for a in items:
         nuevo = " 🆕" if a.get("leido") is False else ""
-        lines.append(f"### {a['titulo']}{nuevo}")
+        identificador = f" (ID {a['id']})" if a.get("id") else ""
+        lines.append(f"### {a['titulo']}{nuevo}{identificador}")
         lines.append(f"**{a['asignatura']}** · {fmt_date(a['fecha'])}\n")
         if a["texto"]:
             lines.append(a["texto"])
@@ -242,7 +243,7 @@ _CONTENT_TYPES = {
 }
 
 
-def _fmt_content(asignatura: str, tree: list) -> str:
+def _fmt_content(asignatura: str, tree: list, mostrar_ids=False) -> str:
     if not tree:
         return f"_{asignatura}: el curso no tiene contenido visible._"
     lines = [f"## Contenido de {asignatura}\n"]
@@ -250,7 +251,8 @@ def _fmt_content(asignatura: str, tree: list) -> str:
         indent = "  " * (len(item["path"]) - 1)
         if item["title"] != "ultraDocumentBody":
             icon = _CONTENT_TYPES.get(item["content_handler"], "•")
-            lines.append(f"{indent}- {icon} {item['title']}")
+            identificador = f" (ID {item['id']})" if mostrar_ids and item.get("id") else ""
+            lines.append(f"{indent}- {icon} {item['title']}{identificador}")
         if "enunciado" in item:
             if item["enunciado"]:
                 lines.extend(f"{indent}  > {line}" for line in item["enunciado"].splitlines())
@@ -281,8 +283,47 @@ async def ver_tareas(dias_atras: int = 14, dias_adelante: int = 60) -> str:
 
 @mcp.tool()
 @_safe
+async def entregar_tarea(internal_id: str, tarea: str, ruta_archivo: str = "", texto: str = "",
+                         comentario: str = "") -> str:
+    """Solo para alumnos. Entrega la tarea ahora. Úsalo solo cuando el usuario lo pida expresamente.
+    La entrega no se puede retirar. Usa el internal_id de listar_cursos y el título exacto de la tarea
+    o el ID de su columna. Indica texto, archivo local o ambos. El comentario es opcional.
+    El archivo debe estar en tu carpeta de usuario (máximo 100 MB). La API solo documenta
+    los adjuntos de entregas en Blackboard Original.
+    """
+    return await participacion.entregar_tarea(get_client(), internal_id.strip(), tarea.strip(),
+                                              ruta_archivo, texto, comentario)
+
+
+@mcp.tool()
+@_safe
+async def ver_foros(internal_id: str) -> str:
+    """Lista los foros de debate de un curso Ultra con título, descripción e ID. Usa el internal_id de listar_cursos."""
+    return await participacion.ver_foros(get_client(), internal_id.strip())
+
+
+@mcp.tool()
+@_safe
+async def leer_foro(internal_id: str, foro: str) -> str:
+    """Lee los 100 mensajes y respuestas más recientes de un foro Ultra. Indica su título o ID de ver_foros."""
+    return await participacion.leer_foro(get_client(), internal_id.strip(), foro.strip())
+
+
+@mcp.tool()
+@_safe
+async def responder_foro(internal_id: str, foro: str, texto: str, responder_a: str = "") -> str:
+    """Publica en un foro Ultra. Úsalo solo cuando el usuario lo pida expresamente.
+    Indica el título o ID de ver_foros. Para responder a un mensaje, usa su ID de leer_foro
+    en responder_a. Si lo dejas vacío se publica un mensaje nuevo.
+    """
+    return await participacion.responder_foro(get_client(), internal_id.strip(), foro.strip(), texto, responder_a.strip())
+
+
+@mcp.tool()
+@_safe
 async def ver_anuncios(internal_id: str = "", limite: int = 10) -> str:
     """Anuncios de los profesores, del más nuevo al más viejo (🆕 = sin leer).
+    En los cursos donde eres profesor incluye el ID de cada anuncio.
     - internal_id: un curso concreto (p. ej. _113274_1). Vacío = todos los cursos de este año.
     - limite: cuántos anuncios devolver.
     """
@@ -320,12 +361,12 @@ async def ver_notas(internal_id: str = "") -> str:
 async def ver_contenido_curso(internal_id: str) -> str:
     """Todo el contenido de un curso: carpetas, documentos, actividades con enunciados y adjuntos
     (apuntes, diapositivas, PDFs) con su URL. Para leer un archivo, pasa su URL a leer_archivo.
-    Usa listar_cursos para obtener el internal_id (p. ej. _113274_1).
+    Usa listar_cursos para obtener el internal_id (p. ej. _113274_1). Si eres profesor incluye los ID.
     """
     client = get_client()
     course = await client._course(internal_id.strip(), strict=True)
     tree = await client.get_course_content_tree(internal_id.strip())
-    return _fmt_content(course["asignatura"], tree)
+    return _fmt_content(course["asignatura"], tree, mostrar_ids=course.get("rol") == "profesor")
 
 
 @mcp.tool()
@@ -430,6 +471,69 @@ async def profesor_rubricas(internal_id: str, rubrica: str = "") -> str:
     Usa el internal_id de listar_cursos. En rubrica puedes indicar el título o el ID de una rúbrica.
     """
     return await profesor.rubricas(get_client(), internal_id.strip(), rubrica.strip())
+
+
+@mcp.tool()
+@_safe
+async def profesor_crear_anuncio(internal_id: str, titulo: str, texto: str,
+                                 publicar_el: str = "", hasta: str = "") -> str:
+    """Solo para profesores: publica un anuncio en el curso indicado por el internal_id de listar_cursos.
+    Úsalo solo cuando el usuario lo pida expresamente. El texto admite saltos de línea.
+    Sin publicar_el se publica ya. Para programarlo, indica fecha y hora locales (2026-12-20 09:00,
+    20/12/2026 9:00 o ISO). Usa hasta para limitar su visibilidad a una fecha y hora posteriores.
+    """
+    return await profesor.crear_anuncio(get_client(), internal_id.strip(), titulo, texto, publicar_el, hasta)
+
+
+@mcp.tool()
+@_safe
+async def profesor_subir_archivo(internal_id: str, ruta_archivo: str, titulo: str = "",
+                                 carpeta: str = "", visible_desde: str = "") -> str:
+    """Solo para profesores: sube un archivo al curso. Úsalo solo cuando el usuario lo pida expresamente.
+    Usa el internal_id de listar_cursos y una ruta dentro de la carpeta de usuario (máximo 100 MB).
+    Por defecto usa el nombre del archivo como título y la raíz del curso. Para elegir una carpeta,
+    indica su título exacto o ID. Se publica ya salvo que indiques una fecha y hora futuras en
+    visible_desde (hora local o ISO).
+    """
+    return await profesor.subir_archivo(get_client(), internal_id.strip(), ruta_archivo, titulo, carpeta, visible_desde)
+
+
+@mcp.tool()
+@_safe
+async def profesor_crear_tarea(internal_id: str, titulo: str, instrucciones: str = "", fecha_entrega: str = "",
+                               puntos: float = 10, intentos: int = 1, carpeta: str = "",
+                               visible_desde: str = "", archivo: str = "") -> str:
+    """Solo para profesores: crea una tarea. Úsalo solo cuando el usuario lo pida expresamente.
+    Usa el internal_id de listar_cursos. Se publica ya salvo que indiques visible_desde.
+    Las dos fechas admiten fecha y hora locales o ISO y deben ser futuras. En Ultra hay un máximo
+    de 10 intentos. Puedes indicar una carpeta por título exacto o ID y adjuntar un archivo local
+    de tu carpeta de usuario (máximo 100 MB).
+    """
+    return await profesor.crear_tarea(get_client(), internal_id.strip(), titulo, instrucciones, fecha_entrega,
+                                      puntos, intentos, carpeta, visible_desde, archivo)
+
+
+@mcp.tool()
+@_safe
+async def profesor_editar(internal_id: str, tipo: str, id: str, titulo: str = "", texto: str = "",
+                          visible_desde: str = "", fecha_entrega: str = "") -> str:
+    """Solo para profesores: cambia los campos indicados. Úsalo solo cuando el usuario lo pida expresamente.
+    tipo es «anuncio» (ID de ver_anuncios) o «contenido» (archivo, carpeta o tarea de ver_contenido_curso).
+    visible_desde admite fecha y hora futuras, locales o ISO. La API de contenidos no permite
+    cambiar fecha_entrega.
+    """
+    return await profesor.editar(get_client(), internal_id.strip(), tipo.strip(), id.strip(), titulo, texto,
+                                 visible_desde, fecha_entrega)
+
+
+@mcp.tool()
+@_safe
+async def profesor_borrar(internal_id: str, tipo: str, id: str) -> str:
+    """Solo para profesores: borra un elemento del curso. No se puede deshacer.
+    Úsalo solo cuando el usuario lo pida expresamente. tipo es «anuncio» (ID de ver_anuncios)
+    o «contenido» (archivo, carpeta o tarea con el ID de ver_contenido_curso).
+    """
+    return await profesor.borrar(get_client(), internal_id.strip(), tipo.strip(), id.strip())
 
 
 # ------------------------------------------------------------------

@@ -1,39 +1,195 @@
-"""Consultas de solo lectura para profesores. Los datos de alumnos se agregan en memoria."""
+"""Consultas y publicaciones para profesores. Los datos de alumnos se agregan en memoria."""
 
 import asyncio
 import math
+import re
 from collections import defaultdict
 from datetime import datetime, timezone
 from statistics import mean, median
 
-from .blackboard_client import BlackboardClient, BlackboardUnavailable, _strip_html, fmt_date, parse_date
+from .blackboard_client import (
+    BlackboardClient, BlackboardUnavailable, _strip_html, fmt_date, parse_date,
+)
+from .curso import (
+    V1, V2, _columnas, _es_entrega, _nombre, buscar_elemento, sesion_curso, subir_temporal, texto_html, validar_id,
+)
 
-V1 = "/learn/api/public/v1/courses"
-V2 = "/learn/api/public/v2/courses"
 PRIVACIDAD = "menos de 5 notas: no se muestra para proteger la privacidad"
 SIN_ACCESO = "no se pudo consultar. Comprueba tus permisos en el curso."
 
 
-async def _curso(client: BlackboardClient, internal_id):
-    curso = await client._course(internal_id, strict=True)
+def _exigir_profesor(curso):
     if curso.get("rol") != "profesor":
         raise PermissionError("En este curso eres alumno. Usa listar_cursos para ver dónde eres profesor.")
+
+
+async def _curso(client: BlackboardClient, internal_id):
+    curso = await client._course(internal_id, strict=True)
+    _exigir_profesor(curso)
     return curso
 
 
-async def _columnas(client, curso):
-    return await client._results(
-        f"{V2}/{curso['internal_id']}/gradebook/columns?fields=id,name,displayName,grading,score&limit=100",
-        strict=True,
+async def _sesion_profesor(client, internal_id):
+    sesion, curso = await sesion_curso(client, internal_id)
+    _exigir_profesor(curso)
+    return sesion
+
+
+def _fecha_futura(valor, campo):
+    if not valor:
+        return None
+    valor = valor.strip()
+    try:
+        if "/" in valor:
+            fecha = datetime.strptime(valor, "%d/%m/%Y %H:%M")
+        else:
+            if not re.search(r"[Tt ]\d{2}:\d{2}", valor):
+                raise ValueError
+            fecha = datetime.fromisoformat(valor.replace("Z", "+00:00"))
+        # Sin zona explícita, astimezone aplica la hora local de la fecha elegida.
+        utc = fecha.astimezone(timezone.utc)
+        if fecha.tzinfo is None and utc.astimezone().replace(tzinfo=None) != fecha:
+            raise ValueError  # Hora inexistente durante el cambio de horario.
+    except (ValueError, OverflowError, OSError):
+        raise ValueError(f"Indica una fecha y hora válidas en {campo}, por ejemplo 20/12/2026 9:00 o ISO.") from None
+    if utc <= datetime.now(timezone.utc):
+        raise ValueError(f"La fecha y hora de {campo} deben ser futuras.")
+    return utc.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def _publicacion(client, internal_id, tipo, titulo, creado, inicio, fin=None):
+    sufijo = "a" if tipo == "Tarea" else "o"
+    estado = f"programad{sufijo} para el {fmt_date(inicio)}" if inicio else f"ya publicad{sufijo} y visible"
+    if fin:
+        estado += f" hasta el {fmt_date(fin)}"
+    enlace = f"{client.base_url}/ultra/courses/{internal_id}/outline"
+    return f"{tipo} «{titulo}» cread{sufijo} (ID {creado}), {estado}.\n{enlace}"
+
+
+def _disponibilidad_anuncio(inicio, fin=None):
+    duracion = {"type": "Restricted" if inicio or fin else "Permanent"}
+    if inicio:
+        duracion["start"] = inicio
+    if fin:
+        duracion["end"] = fin
+    return {"duration": duracion}
+
+
+def _disponibilidad_contenido(inicio):
+    disponibilidad = {"available": "Yes"}
+    if inicio:
+        disponibilidad["adaptiveRelease"] = {"start": inicio}
+    return disponibilidad
+
+
+async def crear_anuncio(client: BlackboardClient, internal_id, titulo, texto, publicar_el="", hasta=""):
+    sesion = await _sesion_profesor(client, internal_id)
+    if not titulo.strip() or not texto.strip():
+        raise ValueError("Indica el título y el texto del anuncio.")
+    inicio = _fecha_futura(publicar_el, "publicar_el")
+    fin = _fecha_futura(hasta, "hasta")
+    if inicio and fin and fin <= inicio:
+        raise ValueError("La fecha de hasta debe ser posterior a publicar_el.")
+    datos = {"title": titulo.strip(), "body": texto_html(texto), "draft": False,
+             "availability": _disponibilidad_anuncio(inicio, fin)}
+    creado = await client._write("POST", f"{V1}/{internal_id}/announcements", session=sesion, json=datos)
+    return _publicacion(client, internal_id, "Anuncio", datos["title"], creado["id"], inicio, fin)
+
+
+async def _destino(client, internal_id, carpeta):
+    base = f"{V1}/{internal_id}/contents"
+    if not carpeta:
+        return None
+    elementos = await client._results(
+        f"{base}?recursive=true&fields=id,title,contentHandler&limit=100", strict=True,
     )
+    carpetas = []
+    for item in elementos:
+        handler = item.get("contentHandler")
+        if isinstance(handler, dict):
+            handler = handler.get("id")
+        if handler == "resource/x-bb-folder":
+            carpetas.append(item)
+    elegida = buscar_elemento(carpetas, carpeta, "esa carpeta", distinguir_mayusculas=True)
+    return validar_id(elegida["id"])
 
 
-def _nombre(col):
-    return col.get("name") or col.get("displayName") or "Sin título"
+async def subir_archivo(client: BlackboardClient, internal_id, ruta_archivo, titulo="", carpeta="", visible_desde=""):
+    sesion = await _sesion_profesor(client, internal_id)
+    inicio = _fecha_futura(visible_desde, "visible_desde")
+    padre = await _destino(client, internal_id, carpeta)
+    destino = f"{V1}/{internal_id}/contents" + (f"/{padre}/children" if padre else "")
+    subida, nombre, mime = await subir_temporal(client, sesion, ruta_archivo)
+    fichero = {"uploadId": subida, "fileName": nombre, "mimeType": mime, "duplicateFileHandling": "Rename"}
+    datos = {"title": titulo.strip() or nombre, "availability": _disponibilidad_contenido(inicio),
+             "contentHandler": {"id": "resource/x-bb-file", "file": fichero}}
+    creado = await client._write("POST", destino, session=sesion, json=datos)
+    return _publicacion(client, internal_id, "Archivo", datos["title"], creado["id"], inicio)
 
 
-def _es_entrega(col):
-    return (col.get("grading") or {}).get("type") == "Attempts"
+async def crear_tarea(client, internal_id, titulo, instrucciones="", fecha_entrega="", puntos=10,
+                      intentos=1, carpeta="", visible_desde="", archivo=""):
+    sesion = await _sesion_profesor(client, internal_id)
+    if not titulo.strip():
+        raise ValueError("Indica el título de la tarea.")
+    if not math.isfinite(puntos) or puntos < 0:
+        raise ValueError("Indica un número de puntos mayor o igual que cero.")
+    if type(intentos) is not int or intentos < 1:
+        raise ValueError("Indica un número entero de intentos a partir de 1.")
+    inicio = _fecha_futura(visible_desde, "visible_desde")
+    entrega = _fecha_futura(fecha_entrega, "fecha_entrega")
+    datos = {"title": titulo.strip(), "availability": _disponibilidad_contenido(inicio),
+             "grading": {"attemptsAllowed": intentos}, "score": {"possible": puntos}}
+    if entrega:
+        datos["grading"]["due"] = entrega
+    if instrucciones.strip():
+        datos["instructions"] = texto_html(instrucciones)
+    if padre := await _destino(client, internal_id, carpeta):
+        datos["parentId"] = padre
+    if archivo:
+        subida, _, _ = await subir_temporal(client, sesion, archivo)
+        datos["fileUploadIds"] = [subida]
+    creado = await client._write("POST", f"{V1}/{internal_id}/contents/createAssignment",
+                                 session=sesion, json=datos)
+    resultado = _publicacion(client, internal_id, "Tarea", datos["title"], creado["contentId"], inicio)
+    return f"{resultado}\nFecha de entrega: {fmt_date(entrega) or 'sin fecha límite'}."
+
+
+def _ruta_elemento(internal_id, tipo, id):
+    coleccion = {"anuncio": "announcements", "contenido": "contents"}.get(tipo)
+    if not coleccion:
+        raise ValueError("En tipo indica «anuncio» o «contenido» (archivo, carpeta o tarea).")
+    return f"{V1}/{internal_id}/{coleccion}/{validar_id(id)}"
+
+
+async def editar(client, internal_id, tipo, id, titulo="", texto="", visible_desde="", fecha_entrega=""):
+    sesion = await _sesion_profesor(client, internal_id)
+    ruta = _ruta_elemento(internal_id, tipo, id)
+    if fecha_entrega:
+        raise ValueError("La API de contenidos no permite cambiar la fecha de entrega. "
+                         "Cámbiala en Blackboard. No se ha modificado ningún campo.")
+    datos = {}
+    if titulo.strip():
+        datos["title"] = titulo.strip()
+    if texto.strip():
+        datos["body"] = texto_html(texto)
+    if inicio := _fecha_futura(visible_desde, "visible_desde"):
+        datos["availability"] = (_disponibilidad_anuncio(inicio) if tipo == "anuncio"
+                                 else {"adaptiveRelease": {"start": inicio}})
+    if not datos:
+        raise ValueError("Indica qué quieres cambiar: título, texto o visible_desde.")
+    await client._write("PATCH", ruta, session=sesion, json=datos)
+    return f"{tipo.capitalize()} actualizado (ID {id})."
+
+
+async def borrar(client, internal_id, tipo, id):
+    sesion = await _sesion_profesor(client, internal_id)
+    ruta = _ruta_elemento(internal_id, tipo, id)
+    elemento = await client._get_json(ruta)
+    if not elemento or not elemento.get("title") or elemento.get("id", id) != id:
+        raise BlackboardUnavailable(f"No se pudo identificar el {tipo}. No se ha borrado nada.")
+    await client._write("DELETE", ruta, session=sesion)
+    return f"{tipo.capitalize()} «{elemento['title']}» borrado (ID {id})."
 
 
 async def _pendientes(client, curso, col):

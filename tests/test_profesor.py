@@ -245,7 +245,7 @@ class Profesor(unittest.IsolatedAsyncioTestCase):
         manifest = json.loads((Path(__file__).resolve().parents[1] / "manifest.json").read_text(encoding="utf-8"))
         mcp = {t.name: t.description for t in await server.mcp.list_tools() if t.name.startswith("profesor_")}
         tools = {t["name"]: t["description"] for t in manifest["tools"] if t["name"].startswith("profesor_")}
-        self.assertEqual(len(mcp), 4)
+        self.assertEqual(len(mcp), 9)
         self.assertEqual(set(mcp), set(tools))
         for descripcion in [*mcp.values(), *tools.values()]:
             self.assertTrue(descripcion.startswith("Solo para profesores:"))

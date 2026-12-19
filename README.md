@@ -17,7 +17,9 @@ versiones web y de móvil de las IAs no funciona, porque el conector se ejecuta 
 Sirve para **cualquier universidad que use Blackboard Learn** (Ultra u Original). Si tu campus virtual
 es Moodle, Canvas u otro, no sirve.
 
-**Solo lee:** no entrega tareas, no escribe nada en Blackboard y no descarga vídeos ni grabaciones de clase.
+**Si eres alumno**, tu IA puede leer tus cursos y, cuando tú se lo pides, entregar tareas y escribir en los
+foros. **Si eres profesor**, también puede crear tareas, publicar anuncios, subir archivos y editar o borrar
+lo publicado. El conector **no pone notas** ni descarga vídeos o grabaciones de clase.
 
 ---
 
@@ -80,6 +82,9 @@ Abre un chat nuevo y pregunta, por ejemplo, **«¿Qué tareas tengo en Blackboar
 | Pídele… | Herramienta |
 |---|---|
 | Entregas y fechas, con su estado: sin entregar, entregada o corregida | `ver_tareas` |
+| Entregar una tarea con texto, un archivo o ambos y añadir un comentario | `entregar_tarea` |
+| Ver los foros de debate y leer los 100 mensajes y respuestas más recientes de un foro | `ver_foros`, `leer_foro` |
+| Publicar un mensaje en un foro o responder a otro mensaje | `responder_foro` |
 | Anuncios de los profesores, con los adjuntos | `ver_anuncios` |
 | Tus notas, con los comentarios del profesor | `ver_notas` |
 | Qué hay en un curso: carpetas, actividades y archivos | `ver_contenido_curso` |
@@ -91,10 +96,21 @@ Abre un chat nuevo y pregunta, por ejemplo, **«¿Qué tareas tengo en Blackboar
 | Guardar o cambiar la dirección de tu Blackboard | `configurar_blackboard` |
 | Entrar con otra cuenta o cerrar la sesión | `iniciar_sesion`, `cerrar_sesion` |
 
-### Para profesores (solo lectura, en pruebas)
+**Una entrega no se puede retirar.** Indica el título exacto de la tarea. Si hay varias con ese título,
+la IA te enseñará los ID de sus columnas para que elijas. El archivo debe estar en tu carpeta de usuario
+y ocupar como máximo 100 MB. Blackboard admite entregas de texto en Ultra y Original, pero solo documenta
+los adjuntos de alumnos para Original. Si falla la entrega después de crear el intento, comprueba en
+Blackboard si quedó como borrador antes de repetirla.
+
+Los foros están disponibles para alumnos y profesores en cursos **Ultra**. Prueba con «Lee el foro de
+dudas de Química» o «Responde al mensaje de Ana con este texto…».
+
+### Para profesores (en pruebas)
 
 Estas herramientas se activan solas en los cursos donde eres profesor. Si también eres alumno, puedes
 preguntarle a tu IA qué rol tienes en cada curso.
+Puedes publicar anuncios, archivos y tareas al momento o programarlos para una fecha y hora según el
+reloj de tu ordenador.
 
 | Pídele… | Herramienta |
 |---|---|
@@ -102,16 +118,27 @@ preguntarle a tu IA qué rol tienes en cada curso.
 | Qué revisar antes de abrir el curso (fechas, puntos, contenido oculto y rúbricas) | `profesor_revisar_curso` |
 | Cuántas notas hay, la media, la mediana, la mínima, la máxima y cuántas figuran como pendientes | `profesor_resumen_notas` |
 | Las rúbricas del curso, con sus criterios, niveles y puntos | `profesor_rubricas` |
+| Publicar un anuncio ahora o programarlo, con fecha de fin opcional | `profesor_crear_anuncio` |
+| Subir un archivo al curso o a una carpeta y elegir desde cuándo se verá | `profesor_subir_archivo` |
+| Crear una tarea con instrucciones, fecha de entrega, puntos, intentos y un archivo opcional | `profesor_crear_tarea` |
+| Cambiar el título, el texto o la fecha de publicación de un anuncio, archivo, carpeta o tarea | `profesor_editar` |
+| Borrar un anuncio, archivo, carpeta o tarea. **No se puede deshacer** | `profesor_borrar` |
 
-**Antes de usarlas, consulta la normativa de protección de datos de tu universidad.** No muestran nombres
-ni notas individuales y no leen el contenido de las entregas. Solo verás estadísticas cuando haya
+En Blackboard Original, elige una carpeta del curso para subir el archivo o crear la tarea. En Ultra también
+puedes usar la raíz. El archivo debe estar en tu carpeta de usuario y ocupar como máximo 100 MB.
+
+Para editar o borrar, la IA puede consultar los ID en `ver_anuncios` y `ver_contenido_curso`.
+Si quieres cambiar la fecha de entrega de una tarea ya creada, hazlo en Blackboard. Su API de contenidos
+no permite cambiarla.
+
+**Antes de usarlas, consulta la normativa de protección de datos de tu universidad.** Las herramientas
+de revisión del curso no muestran nombres ni notas individuales y no leen el contenido de las entregas.
+Los mensajes de los foros incluyen el autor si Blackboard lo facilita. Solo verás estadísticas cuando haya
 **5 o más notas** en esa columna.
 
-Por seguridad, el conector **no pone notas ni publica nada**. Además, la
-[Ley de IA de la UE](https://ai-act-service-desk.ec.europa.eu/en/ai-act/annex-3) considera de alto riesgo,
+La [Ley de IA de la UE](https://ai-act-service-desk.ec.europa.eu/en/ai-act/annex-3) considera de alto riesgo,
 con [algunas excepciones](https://ai-act-service-desk.ec.europa.eu/en/ai-act/article-6), los sistemas de IA
-que evalúan el aprendizaje de los estudiantes. Sí puedes pedirle a tu IA un borrador de anuncio para
-revisarlo y publicarlo tú.
+que evalúan el aprendizaje de los estudiantes.
 
 Aún no hemos probado estas herramientas con una cuenta real de profesor. Si las pruebas, cuéntanos cómo
 te ha ido en [Issues](../../issues), sin incluir datos de tus alumnos.
@@ -194,9 +221,12 @@ la API de Blackboard con la sesión del navegador, `login.py` abre la ventana pa
 Ask your AI about your Blackboard Learn courses: deadlines, announcements, grades, course content, and the text
 of PDF, PowerPoint and Word files. It works with any university that uses Blackboard Learn, and with Claude
 (desktop and Claude Code), OpenAI Codex, Gemini CLI, GitHub Copilot (VS Code and CLI), Cursor, Windsurf and
-LM Studio. It is read-only and does not download videos or class recordings. Teachers get a few extra read-only
-tools (work left to grade, a course check, grade statistics with at least 5 grades, and rubrics) that never show
-student names or individual grades.
+LM Studio. On request, students can also submit assignments. Blackboard documents student file attachments
+only for Original courses. Students and teachers can read and post in Ultra discussions.
+The connector does not assign grades or download videos or class recordings.
+Teachers can check work left to grade, review a course, see statistics for at least 5 grades and view rubrics
+without seeing student names or individual grades in those reports. Teachers can also publish or schedule
+announcements, files and assignments, and edit or delete course content and announcements.
 
 **Install:** on Windows, run `irm https://raw.githubusercontent.com/eldemee/blackboard-learn-mcp/main/instalar.ps1 | iex`
 in PowerShell; on Mac, run `curl -LsSf https://raw.githubusercontent.com/eldemee/blackboard-learn-mcp/main/instalar.sh | sh`

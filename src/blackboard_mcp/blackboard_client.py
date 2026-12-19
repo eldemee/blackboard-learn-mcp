@@ -27,6 +27,18 @@ PARALELO = 6
 ROLES_PROFESOR = {"Instructor", "TeachingAssistant", "CourseBuilder", "Grader"}
 # Señales de que en vez de lo pedido ha llegado la página para iniciar sesión
 _LOGIN_MARKERS = ("/webapps/login", "auth-saml", "/webapps/bb-auth-provider", "institution-page", "new_loc=")
+_ITEM = r"v1/courses/[\w-]+/(?:announcements|contents)/[\w-]+"
+_ATTEMPTS = r"v2/courses/[\w-]+/gradebook/columns/[\w-]+/attempts"
+_WRITE_PATH = {
+    "POST": re.compile(
+        r"/learn/api/public/(?:v1/uploads|v1/courses/[\w-]+/(?:"
+        r"announcements|contents(?:/createAssignment|/[\w-]+/children)?|"
+        r"gradebook/attempts/[\w-]+/files|discussions/[\w-]+/messages(?:/[\w-]+/replies)?"
+        rf")|{_ATTEMPTS})"
+    ),
+    "PATCH": re.compile(rf"/learn/api/public/(?:{_ITEM}|{_ATTEMPTS}/[\w-]+)"),
+    "DELETE": re.compile(rf"/learn/api/public/{_ITEM}"),
+}
 
 
 class SessionExpired(Exception):
@@ -56,6 +68,7 @@ def load_cookies(base_url):
 
 def _cookie_jar(host, cookies):
     """Cookies que solo viajan por https a este host exacto (y a sus redirecciones internas)."""
+    host = urlsplit(f"https://{host}").hostname  # El dominio de la cookie no incluye el puerto.
     jar = CookieJar(policy=DefaultCookiePolicy(strict_ns_domain=DefaultCookiePolicy.DomainStrict))
     for name, value in cookies.items():
         jar.set_cookie(Cookie(0, name, value, None, False, host, False, False, "/", True,
@@ -224,7 +237,62 @@ class BlackboardClient:
             self._avisar("Blackboard ha devuelto una página en vez de datos: la información puede estar incompleta.")
             return None
 
-    async def _results(self, path, all_pages=True, *, strict=False):
+    async def _write(self, method, path, *, session, json=None, files=None):
+        """Escribe con la sesión comprobada y devuelve el objeto que confirma la operación."""
+        url = self.base_url + path
+        allowed = _WRITE_PATH.get(method)
+        if not allowed or not allowed.fullmatch(path) or not self._same_host(url):
+            raise ValueError("Solo se permiten operaciones autorizadas en tu Blackboard por HTTPS.")
+        async with self._sem:
+            self._ensure_session()
+            if self.cookies is not session:
+                raise PermissionError("La sesión ha cambiado. Comprueba tu cuenta y el curso antes de publicar.")
+            client = await self._get_client()
+            request = client.build_request(method, url, json=json, files=files)
+            # Usar el BbRouter que realmente va a salir, incluso si Blackboard lo ha renovado.
+            router = re.search(r'(?:^|;\s*)BbRouter=([^;]+)', request.headers.get("cookie", ""))
+            value = unquote(router[1]).strip('"') if router else ""
+            token = re.search(r'(?:^|[,\s;|&])xsrf:([^,\s;|&"]+)', value)
+            if not token or not token[1].isascii() or not token[1].isprintable():
+                raise PermissionError("Falta el token XSRF de Blackboard. Por favor, cierra sesión y vuelve a entrar.")
+            request.headers["X-Blackboard-XSRF"] = token[1]
+            # Una redirección 307/308 podría reenviar el archivo y la cabecera a otro host.
+            resp = await client.send(request, follow_redirects=False)
+        if resp.status_code == 401 or (resp.is_redirect and _is_login_url(resp.headers.get("location", ""))):
+            raise SessionExpired()
+        if "/gradebook/" in path and resp.status_code in (400, 403, 409, 422):
+            raise PermissionError(f"Blackboard rechazó la entrega (código {resp.status_code}). "
+                                  "Comprueba si te quedan intentos, si el plazo sigue abierto "
+                                  "y si la tarea admite este tipo de entrega.")
+        if resp.status_code == 403:
+            if "/discussions/" in path or path.endswith("/uploads"):
+                raise PermissionError("Blackboard no te deja hacerlo. Comprueba tus permisos en el curso.")
+            raise PermissionError("Blackboard no te deja hacerlo en este curso: comprueba que eres profesor "
+                                  "y que tu universidad lo permite")
+        if not resp.is_success:
+            raise BlackboardUnavailable(f"Blackboard rechazó la operación (código {resp.status_code}).")
+        if method == "DELETE" and not resp.content:
+            return None
+        try:
+            data = resp.json()
+        except ValueError:
+            # Un HTML genérico no basta para reintentar un POST que pudo haberse completado.
+            page = resp.text.lower()
+            if _is_login_url(page) or ("<" in page and any(
+                marker in page for marker in ("login", "password", "sign in", "iniciar sesión")
+            )):
+                raise SessionExpired() from None
+            data = None
+        key = "contentId" if method == "POST" and path.endswith("/contents/createAssignment") else "id"
+        if not isinstance(data, dict) or not data.get(key):
+            if method == "POST" and path.endswith("/attempts"):
+                raise BlackboardUnavailable("Blackboard no devolvió el ID del intento. Puede haber quedado "
+                                            "como borrador o haberse entregado. Revísalo antes de repetir la entrega.")
+            raise BlackboardUnavailable(f"Blackboard no devolvió el ID (código {resp.status_code}). "
+                                        "Revisa el curso antes de repetir la operación.")
+        return data
+
+    async def _results(self, path, all_pages=True, *, strict=False, max_results=None):
         """Sigue la paginación. En modo estricto no da por bueno un recuento incompleto."""
         results = []
         original = path
@@ -234,6 +302,8 @@ class BlackboardClient:
             if strict and not isinstance(data.get("results"), list):
                 raise BlackboardUnavailable("No se pudo completar la consulta. Comprueba tus permisos en el curso.")
             results.extend(data.get("results", []))
+            if max_results and len(results) >= max_results:
+                return results[:max_results]
             next_page = (data.get("paging") or {}).get("nextPage")
             if not next_page:
                 break
@@ -279,10 +349,10 @@ class BlackboardClient:
             "id": data.get("id", ""),
         }
 
-    async def get_courses(self, todos=False):
+    async def get_courses(self, todos=False, *, refresh=False):
         """Cursos matriculados: los del año actual, o todos con todos=True."""
         self._reload_cookies_if_changed()  # No reutilizar los roles de otra sesión.
-        if self._courses is None or time.time() - self._courses_time > 600:
+        if refresh or self._courses is None or time.time() - self._courses_time > 600:
             memberships = await self._results("/learn/api/v1/users/me/memberships?expand=course&limit=200")
             courses = []
             for m in memberships:
@@ -305,8 +375,8 @@ class BlackboardClient:
             courses = _current_courses([c for c in courses if not c["_organizacion"]])
         return [{k: v for k, v in c.items() if not k.startswith("_")} for c in courses]
 
-    async def _course(self, internal_id, strict=False):
-        for c in await self.get_courses(todos=True):
+    async def _course(self, internal_id, strict=False, *, refresh=False):
+        for c in await self.get_courses(todos=True, refresh=refresh):
             if c["internal_id"] == internal_id:
                 return c
         if strict:
@@ -337,7 +407,8 @@ class BlackboardClient:
 
         async def _one(course):
             items = await self._results(
-                f"/learn/api/v1/courses/{course['internal_id']}/announcements?limit=50", all_pages=False
+                f"/learn/api/v1/courses/{course['internal_id']}/announcements?limit=50",
+                all_pages=limit > 50, max_results=max(50, limit),
             )
             out = []
             for a in items:
@@ -346,6 +417,7 @@ class BlackboardClient:
                 body = a.get("body") or {}
                 raw = body.get("rawText", "") if isinstance(body, dict) else body
                 out.append({
+                    "id": a.get("id") if course.get("rol") == "profesor" else None,
                     "asignatura": course["asignatura"],
                     "titulo": a.get("title", ""),
                     "fecha": a.get("createdDate", ""),
