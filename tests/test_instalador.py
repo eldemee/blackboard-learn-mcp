@@ -33,6 +33,7 @@ class Instalador(unittest.TestCase):
         self.programas = {"blackboard-learn-mcp": self.comando}
         pila.enter_context(patch.dict(os.environ, {
             "HOME": str(self.home), "USERPROFILE": str(self.home), "APPDATA": str(self.appdata),
+            "LOCALAPPDATA": str(self.home / "Local"),
             "CODEX_HOME": str(self.codex.parent), "BLACKBOARD_DATA_DIR": str(self.datos),
             "BLACKBOARD_URL": "",
         }))
@@ -142,6 +143,16 @@ class Instalador(unittest.TestCase):
                 self.assertEqual(self.leer(claude), {"mcpServers": {"blackboard": entrada}})
                 self.assertEqual(self.leer(code), {"inputs": [{"id": "texto"}],
                                                    "servers": {"blackboard": {**entrada, "type": "stdio"}}})
+
+    def test_claude_desktop_de_la_microsoft_store(self):
+        tienda = self.home / "Local/Claude-Data/claude_pzs8sxrjxfjjc/claude_desktop_config.json"
+        self.escribir(tienda, '{"preferences":{"tema":"oscuro"}}')
+        with patch.object(sys, "platform", "win32"):
+            self.assertEqual(instalador.instalar([]), 0)
+        self.assertEqual(self.leer(tienda), {"preferences": {"tema": "oscuro"},
+                                             "mcpServers": {"blackboard": {"command": self.comando, "args": []}}})
+        self.assertFalse((self.appdata / "Claude").exists())
+        self.assertNotIn("Claude Desktop", self.salida.getvalue().split("No he encontrado")[-1])
 
     def test_copilot_windsurf_y_lm_studio(self):
         for carpeta in (".copilot", ".codeium/windsurf", ".lmstudio"):

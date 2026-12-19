@@ -174,6 +174,19 @@ class ActualizacionIncompleta(Exception):
     """Claude Code quitó el conector anterior pero no pudo añadir el nuevo."""
 
 
+def _config_claude_desktop(base):
+    """Claude Desktop de la Microsoft Store guarda su configuración en AppData\\Local, no en Roaming."""
+    normal = base / "Claude/claude_desktop_config.json"
+    if sys.platform != "win32" or normal.parent.is_dir():
+        return normal
+    local = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData/Local")
+    for patron in ("Claude-Data/claude_*", "Packages/Claude_*/LocalCache/Roaming/Claude"):
+        for carpeta in sorted(local.glob(patron)):
+            if (carpeta / "claude_desktop_config.json").is_file():
+                return carpeta / "claude_desktop_config.json"
+    return normal
+
+
 def _aplicaciones(comando):
     """Cada IA: (si está en este ordenador, función que la cambia y devuelve si ya estaba)."""
     home = Path.home()
@@ -191,7 +204,7 @@ def _aplicaciones(comando):
     codex = Path(os.environ.get("CODEX_HOME") or home / ".codex").expanduser()
 
     return {
-        "Claude Desktop": archivo(base / "Claude/claude_desktop_config.json"),
+        "Claude Desktop": archivo(_config_claude_desktop(base)),
         "Claude Code": (bool(claude), lambda: _claude(claude, comando)),
         "Codex": (codex.is_dir() or bool(shutil.which("codex")), lambda: _codex(codex / "config.toml", comando)),
         "Gemini CLI": archivo(home / ".gemini/settings.json"),
