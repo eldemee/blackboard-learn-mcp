@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 import httpx
 from mcp.server.fastmcp import FastMCP
 
-from . import config
+from . import config, profesor
 from .blackboard_client import BlackboardClient, BlackboardUnavailable, SessionExpired, fmt_date, parse_date
 
 mcp = FastMCP("Blackboard")
@@ -271,7 +271,8 @@ def _fmt_content(asignatura: str, tree: list) -> str:
 async def ver_tareas(dias_atras: int = 14, dias_adelante: int = 60) -> str:
     """Tus entregas y fechas del calendario de Blackboard, con el estado de cada entrega
     (sin entregar, entregada sin corregir, corregida con nota). Separa vencidas sin entregar,
-    próximas y ya pasadas. Úsalo para '¿qué tareas tengo?', '¿qué tengo que entregar?',
+    próximas y ya pasadas. Si eres profesor, solo muestra la fecha y tu rol en ese curso.
+    Úsalo para '¿qué tareas tengo?', '¿qué tengo que entregar?',
     '¿se me ha pasado algo?', '¿qué deadlines tengo?'.
     """
     tasks = await get_client().get_tasks(dias_atras=dias_atras, dias_adelante=dias_adelante)
@@ -302,6 +303,10 @@ async def ver_notas(internal_id: str = "") -> str:
     courses = [await client._course(internal_id.strip(), strict=True)] if internal_id.strip() else await client.get_courses()
     parts = []
     for c in courses:
+        if c.get("rol") == "profesor":
+            parts.append(f"### {c['asignatura']}\nAquí eres profesor. Usa profesor_resumen_notas "
+                         "para consultar las estadísticas del curso.")
+            continue
         grades = await client.get_grades(c["internal_id"])
         if grades:
             parts.append(_fmt_grades(c["asignatura"], grades))
@@ -388,13 +393,53 @@ async def resumen() -> str:
 
 
 # ------------------------------------------------------------------
+# Profesores
+# ------------------------------------------------------------------
+
+@mcp.tool()
+@_safe
+async def profesor_pendientes_de_corregir(internal_id: str = "") -> str:
+    """Solo para profesores: cuenta los intentos pendientes de corregir por actividad y en total.
+    Usa el internal_id de listar_cursos o déjalo vacío para ver todos los cursos donde eres profesor.
+    """
+    return await profesor.pendientes_de_corregir(get_client(), internal_id.strip())
+
+
+@mcp.tool()
+@_safe
+async def profesor_revisar_curso(internal_id: str) -> str:
+    """Solo para profesores: revisa fechas, puntos, contenido oculto y rúbricas antes de abrir el curso.
+    Usa el internal_id de listar_cursos.
+    """
+    return await profesor.revisar_curso(get_client(), internal_id.strip())
+
+
+@mcp.tool()
+@_safe
+async def profesor_resumen_notas(internal_id: str) -> str:
+    """Solo para profesores: estadísticas por columna a partir de 5 notas, sin datos individuales.
+    Usa el internal_id de listar_cursos.
+    """
+    return await profesor.resumen_notas(get_client(), internal_id.strip())
+
+
+@mcp.tool()
+@_safe
+async def profesor_rubricas(internal_id: str, rubrica: str = "") -> str:
+    """Solo para profesores: lista las rúbricas del curso o muestra sus criterios, niveles y puntos.
+    Usa el internal_id de listar_cursos. En rubrica puedes indicar el título o el ID de una rúbrica.
+    """
+    return await profesor.rubricas(get_client(), internal_id.strip(), rubrica.strip())
+
+
+# ------------------------------------------------------------------
 # Cursos, perfil y descargas
 # ------------------------------------------------------------------
 
 @mcp.tool()
 @_safe
 async def listar_cursos(todos: bool = False) -> str:
-    """Tus cursos con su internal_id (el que piden las demás herramientas).
+    """Tus cursos con tu rol (alumno o profesor) y su internal_id (el que piden las demás herramientas).
     - todos: False = solo los del año académico actual; True = también los de años anteriores.
     """
     return _json(await get_client().get_courses(todos=todos))

@@ -2,7 +2,7 @@
     [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
     $origen = $env:BLACKBOARD_MCP_ORIGEN
     if (-not $origen) {
-        $origen = "https://github.com/eldemee/blackboard-learn-mcp/releases/download/v1.1.1/blackboard_learn_mcp-1.1.1-py3-none-any.whl"
+        $origen = "https://github.com/eldemee/blackboard-learn-mcp/releases/download/v1.2.0/blackboard_learn_mcp-1.2.0-py3-none-any.whl"
     }
 
     if (-not (Get-Command uv -ErrorAction SilentlyContinue)) {
@@ -16,10 +16,15 @@
         }
     }
 
+    if (Get-Process -Name "blackboard-learn-mcp" -ErrorAction SilentlyContinue) {
+        Write-Host "El conector está abierto en alguna IA (Claude, Codex, VS Code...). Cierra esas apps y vuelve a ejecutar el comando."
+        return
+    }
+
     Write-Host "Instalando el conector de Blackboard..."
     uv tool install --force --python 3.12 --from $origen blackboard-learn-mcp
     if ($LASTEXITCODE -ne 0) {
-        Write-Host "No se pudo instalar el conector de Blackboard. Revisa tu acceso a internet y vuelve a intentarlo."
+        Write-Host "No se pudo instalar el conector de Blackboard. Cierra tus IAs, revisa tu conexión a internet y vuelve a ejecutar el comando."
         return
     }
     $programa = Join-Path (uv tool dir --bin).Trim() "blackboard-learn-mcp.exe"

@@ -8,6 +8,8 @@ Pregúntale a tu IA por tu Blackboard como se lo preguntarías a un compañero:
 - «¿Qué nota tengo en Estadística y qué me comentó el profesor?»
 - «Resúmeme las diapositivas del tema 3 de Química.»
 
+Y si eres profesor: «¿Cuántas entregas me quedan por corregir?» o «¿Qué tengo que revisar antes de abrir el curso?»
+
 Funciona con **Claude** (app de escritorio y Claude Code), **Codex** de OpenAI (app, CLI y extensión),
 **Gemini CLI**, **GitHub Copilot** (VS Code y Copilot CLI), **Cursor**, **Windsurf** y **LM Studio**. En las
 versiones web y de móvil de las IAs no funciona, porque el conector se ejecuta en tu ordenador.
@@ -73,7 +75,7 @@ Abre un chat nuevo y pregunta, por ejemplo, **«¿Qué tareas tengo en Blackboar
 - **Cambiar de universidad:** dile a la IA «mi Blackboard ahora es …». En la extensión de Claude Desktop, la
   dirección se cambia en `Ctrl + ,` → Desktop app → Extensions → Blackboard.
 
-### Qué puede hacer
+### Para alumnos
 
 | Pídele… | Herramienta |
 |---|---|
@@ -89,10 +91,37 @@ Abre un chat nuevo y pregunta, por ejemplo, **«¿Qué tareas tengo en Blackboar
 | Guardar o cambiar la dirección de tu Blackboard | `configurar_blackboard` |
 | Entrar con otra cuenta o cerrar la sesión | `iniciar_sesion`, `cerrar_sesion` |
 
+### Para profesores (solo lectura, en pruebas)
+
+Estas herramientas se activan solas en los cursos donde eres profesor. Si también eres alumno, puedes
+preguntarle a tu IA qué rol tienes en cada curso.
+
+| Pídele… | Herramienta |
+|---|---|
+| Cuántos intentos te quedan por corregir, por actividad y en total | `profesor_pendientes_de_corregir` |
+| Qué revisar antes de abrir el curso (fechas, puntos, contenido oculto y rúbricas) | `profesor_revisar_curso` |
+| Cuántas notas hay, la media, la mediana, la mínima, la máxima y cuántas figuran como pendientes | `profesor_resumen_notas` |
+| Las rúbricas del curso, con sus criterios, niveles y puntos | `profesor_rubricas` |
+
+**Antes de usarlas, consulta la normativa de protección de datos de tu universidad.** No muestran nombres
+ni notas individuales y no leen el contenido de las entregas. Solo verás estadísticas cuando haya
+**5 o más notas** en esa columna.
+
+Por seguridad, el conector **no pone notas ni publica nada**. Además, la
+[Ley de IA de la UE](https://ai-act-service-desk.ec.europa.eu/en/ai-act/annex-3) considera de alto riesgo,
+con [algunas excepciones](https://ai-act-service-desk.ec.europa.eu/en/ai-act/article-6), los sistemas de IA
+que evalúan el aprendizaje de los estudiantes. Sí puedes pedirle a tu IA un borrador de anuncio para
+revisarlo y publicarlo tú.
+
+Aún no hemos probado estas herramientas con una cuenta real de profesor. Si las pruebas, cuéntanos cómo
+te ha ido en [Issues](../../issues), sin incluir datos de tus alumnos.
+
 ## Si algo falla
 
 - **La IA no ve el conector:** ciérrala del todo y vuelve a abrirla. Si sigue sin verlo, vuelve a ejecutar el
   comando de instalación: al final dice en qué IAs lo ha añadido.
+- **Al actualizar dice que no se ha podido instalar:** cierra tus IAs (Claude, Codex, VS Code...) y vuelve a
+  ejecutar el comando.
 - **«Falta la dirección de Blackboard»:** dile a la IA la dirección de tu campus virtual, por ejemplo «mi
   Blackboard es ev.us.es».
 - **«No parece un Blackboard»** o **«No se puede conectar»:** revisa la dirección y tu conexión a internet.
@@ -165,7 +194,9 @@ la API de Blackboard con la sesión del navegador, `login.py` abre la ventana pa
 Ask your AI about your Blackboard Learn courses: deadlines, announcements, grades, course content, and the text
 of PDF, PowerPoint and Word files. It works with any university that uses Blackboard Learn, and with Claude
 (desktop and Claude Code), OpenAI Codex, Gemini CLI, GitHub Copilot (VS Code and CLI), Cursor, Windsurf and
-LM Studio. It is read-only and does not download videos or class recordings.
+LM Studio. It is read-only and does not download videos or class recordings. Teachers get a few extra read-only
+tools (work left to grade, a course check, grade statistics with at least 5 grades, and rubrics) that never show
+student names or individual grades.
 
 **Install:** on Windows, run `irm https://raw.githubusercontent.com/eldemee/blackboard-learn-mcp/main/instalar.ps1 | iex`
 in PowerShell; on Mac, run `curl -LsSf https://raw.githubusercontent.com/eldemee/blackboard-learn-mcp/main/instalar.sh | sh`

@@ -12,7 +12,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from http.cookiejar import Cookie, CookieJar, DefaultCookiePolicy
 from pathlib import Path
-from urllib.parse import unquote, urljoin, urlsplit
+from urllib.parse import parse_qs, unquote, urljoin, urlsplit
 
 import httpx
 
@@ -24,6 +24,7 @@ log = logging.getLogger("blackboard")
 MAX_PAGES = 50
 # Peticiones a la vez al recorrer el contenido de un curso
 PARALELO = 6
+ROLES_PROFESOR = {"Instructor", "TeachingAssistant", "CourseBuilder", "Grader"}
 # Señales de que en vez de lo pedido ha llegado la página para iniciar sesión
 _LOGIN_MARKERS = ("/webapps/login", "auth-saml", "/webapps/bb-auth-provider", "institution-page", "new_loc=")
 
@@ -223,20 +224,36 @@ class BlackboardClient:
             self._avisar("Blackboard ha devuelto una página en vez de datos: la información puede estar incompleta.")
             return None
 
-    async def _results(self, path, all_pages=True):
-        """Lista de resultados de la API, siguiendo las páginas siguientes si las hay."""
+    async def _results(self, path, all_pages=True, *, strict=False):
+        """Sigue la paginación. En modo estricto no da por bueno un recuento incompleto."""
         results = []
+        original = path
+        offset = 0
         for _ in range(MAX_PAGES if all_pages else 1):
             data = await self._get_json(path) or {}
+            if strict and not isinstance(data.get("results"), list):
+                raise BlackboardUnavailable("No se pudo completar la consulta. Comprueba tus permisos en el curso.")
             results.extend(data.get("results", []))
             next_page = (data.get("paging") or {}).get("nextPage")
             if not next_page:
                 break
             next_url = self._absolute(next_page)
+            parts = urlsplit(next_url)
+            if strict:
+                # Mantener los campos y filtros pedidos, incluso si nextPage los omite.
+                siguiente = parse_qs(parts.query).get("offset", [""])[0]
+                if (not self._same_host(next_url) or parts.path != urlsplit(original).path
+                        or not siguiente.isdecimal() or int(siguiente) <= offset):
+                    raise BlackboardUnavailable("No se pudo obtener la página siguiente de Blackboard.")
+                offset = int(siguiente)
+                path = original + ("&" if "?" in original else "?") + f"offset={offset}"
+                continue
             if not self._same_host(next_url):
                 break
-            parts = urlsplit(next_url)
             path = parts.path + (f"?{parts.query}" if parts.query else "")
+        else:
+            if strict and all_pages:
+                raise BlackboardUnavailable("La consulta supera el límite de páginas. No se muestran datos parciales.")
         return results
 
     def _links(self, raw_html):
@@ -264,6 +281,7 @@ class BlackboardClient:
 
     async def get_courses(self, todos=False):
         """Cursos matriculados: los del año actual, o todos con todos=True."""
+        self._reload_cookies_if_changed()  # No reutilizar los roles de otra sesión.
         if self._courses is None or time.time() - self._courses_time > 600:
             memberships = await self._results("/learn/api/v1/users/me/memberships?expand=course&limit=200")
             courses = []
@@ -275,6 +293,7 @@ class BlackboardClient:
                     "id": c.get("courseId", ""),
                     "internal_id": c.get("id") or m.get("courseId", ""),
                     "asignatura": short_course_name(c.get("name", "")),
+                    "rol": "profesor" if m.get("courseRoleId") in ROLES_PROFESOR else "alumno",
                     "nombre": c.get("name", ""),
                     "_creado": c.get("createdDate") or m.get("enrollmentDate") or "",
                     "_organizacion": bool(c.get("isOrganization")),
@@ -356,31 +375,42 @@ class BlackboardClient:
                     items.append(item)
             start = stop
 
-        uid = await self.user_id()
+        courses = {cid: await self._course(cid) for cid in {i.get("calendarId", "") for i in items}}
+        student_ids = {i["calendarId"] for i in items if i.get("type") == "GradebookColumn"
+                       and i.get("calendarId") and courses[i["calendarId"]].get("rol") != "profesor"}
         grades = {}
 
         async def _load_grades(course_id):
             for g in await self._results(f"/learn/api/public/v2/courses/{course_id}/gradebook/users/{uid}?limit=200"):
-                grades[g.get("columnId")] = g
+                grades[course_id, g.get("columnId")] = g
 
-        await asyncio.gather(*(
-            _load_grades(cid) for cid in {i.get("calendarId") for i in items if i.get("type") == "GradebookColumn"}
-        ))
+        if student_ids:
+            uid = await self.user_id()
+            await asyncio.gather(*(_load_grades(cid) for cid in student_ids))
 
         tasks = []
         for item in items:
             props = item.get("dynamicCalendarItemProps") or {}
-            course = await self._course(item.get("calendarId", ""))
+            cid = item.get("calendarId", "")
+            course = courses[cid]
             if course["asignatura"] == course["internal_id"]:
                 course = {**course, "asignatura": short_course_name(item.get("calendarName", "").split(": ", 1)[-1])}
             is_column = item.get("type") == "GradebookColumn"
+            estado = "evento"
+            if is_column:
+                if course.get("rol") == "profesor":
+                    estado = "(eres profesor)"
+                elif cid in student_ids:
+                    estado = _grade_status(grades.get((cid, item.get("id"))), props.get("attemptable", True))
+                else:
+                    estado = "estado desconocido"
             tasks.append({
                 "asignatura": course["asignatura"],
                 "titulo": item.get("title", ""),
                 "fecha": item.get("end") or item.get("start"),
                 "tipo": props.get("eventType") or item.get("type", ""),
                 "entrega": is_column,
-                "estado": _grade_status(grades.get(item.get("id")), props.get("attemptable", True)) if is_column else "evento",
+                "estado": estado,
                 "internal_id": course["internal_id"],
             })
         tasks.sort(key=lambda t: t["fecha"] or "")

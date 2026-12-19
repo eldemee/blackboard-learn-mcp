@@ -1,6 +1,6 @@
 [project]
 name = "blackboard-learn-mcp"
-version = "1.1.1"
+version = "1.2.0"
 description = "Conector MCP para que tu IA (Claude, Codex, Gemini, Copilot...) lea tu Blackboard Learn: tareas, anuncios, notas y apuntes."
 readme = "README.md"
 license = { text = "MIT" }
