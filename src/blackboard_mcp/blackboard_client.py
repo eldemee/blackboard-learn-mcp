@@ -568,12 +568,23 @@ class BlackboardClient:
         """
         seen = set()
 
-        async def _fetch_children(parent_id=""):
-            if parent_id:
-                path = f"/learn/api/v1/courses/{internal_id}/contents/{parent_id}/children?limit=100"
-            else:
-                path = f"/learn/api/v1/courses/{internal_id}/contents?limit=100&expand=children"
-            return await self._results(path, "el contenido del curso")
+        async def _fetch_children(parent_id="", titulo=""):
+            if not parent_id:
+                return await self._results(f"/learn/api/v1/courses/{internal_id}/contents?limit=100&expand=children",
+                                           "el contenido del curso")
+            path = f"/learn/api/v1/courses/{internal_id}/contents/{parent_id}/children?limit=100"
+            try:
+                return await self._results(path, f"el contenido de «{titulo}»")
+            except BlackboardNotFound:
+                return []  # El elemento no tiene contenido dentro
+            except BlackboardUnavailable as e:
+                if "(código 400)" in str(e):
+                    return []  # Blackboard no admite «children» en este tipo de elemento
+                self._avisar(f"{e} El resto del curso sí se ha leído.")
+                return []
+            except PermissionError as e:
+                self._avisar(f"{e} El resto del curso sí se ha leído.")
+                return []
 
         def _record(item, trail):
             title = item.get("title", "") or "Sin título"
@@ -615,7 +626,7 @@ class BlackboardClient:
 
         async def _walk(parent_id="", trail=None):
             records = []
-            for item in await _fetch_children(parent_id):
+            for item in await _fetch_children(parent_id, (trail or [""])[-1]):
                 if item.get("id", "") in seen:
                     continue
                 seen.add(item.get("id", ""))

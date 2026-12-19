@@ -432,3 +432,40 @@ class InicioDeSesion(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ArbolDelCurso(unittest.IsolatedAsyncioTestCase):
+    """Un elemento que no admite «children» (400) no puede dejar el curso entero sin contenido."""
+
+    async def _arbol(self, codigo_hijo):
+        def responder(request):
+            ruta = request.url.path
+            if ruta.endswith("/contents"):
+                return httpx.Response(200, json={"results": [
+                    {"id": "_1_1", "title": "Tema 1", "contentHandler": {"id": "resource/x-bb-folder"}},
+                    {"id": "_2_1", "title": "Guía", "contentHandler": {"id": "resource/x-bb-document"}},
+                ]})
+            if ruta.endswith("/_1_1/children"):
+                return httpx.Response(200, json={"results": [
+                    {"id": "_3_1", "title": "Apuntes", "contentHandler": {"id": "resource/x-bb-file"}},
+                ]})
+            if ruta.endswith("/_2_1/children"):
+                return httpx.Response(codigo_hijo, json={})
+            return httpx.Response(404, json={})
+
+        c = cliente(responder)
+        try:
+            arbol = await c.get_course_content_tree("_9_1")
+        finally:
+            await c._client.aclose()
+        return [r["title"] for r in arbol], c.avisos
+
+    async def test_un_400_en_un_elemento_no_tumba_el_curso(self):
+        titulos, avisos = await self._arbol(400)
+        self.assertEqual(titulos, ["Tema 1", "Apuntes", "Guía"])
+        self.assertEqual(avisos, [])
+
+    async def test_un_403_en_una_carpeta_avisa_y_sigue(self):
+        titulos, avisos = await self._arbol(403)
+        self.assertEqual(titulos, ["Tema 1", "Apuntes", "Guía"])
+        self.assertTrue(any("Guía" in a and "resto del curso" in a for a in avisos), avisos)

@@ -2,7 +2,7 @@
     [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
     $origen = $env:BLACKBOARD_MCP_ORIGEN
     if (-not $origen) {
-        $origen = "https://github.com/eldemee/blackboard-learn-mcp/releases/download/v1.3.1/blackboard_learn_mcp-1.3.1-py3-none-any.whl"
+        $origen = "https://github.com/eldemee/blackboard-learn-mcp/releases/download/v1.3.2/blackboard_learn_mcp-1.3.2-py3-none-any.whl"
     }
 
     if (-not (Get-Command uv -ErrorAction SilentlyContinue)) {
