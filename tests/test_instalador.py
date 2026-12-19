@@ -261,6 +261,25 @@ class Instalador(unittest.TestCase):
         self.assertEqual(config.direccion_guardada(), "https://campus.example")
         self.ejecutar.assert_called_once_with([sys.executable, "-m", "blackboard_mcp.login"], env={"PRUEBA": "1"})
 
+    def test_pregunta_en_que_ias_instalarlo(self):
+        self.cursor.parent.mkdir()
+        self.gemini.parent.mkdir()
+        self.terminal.return_value = True
+        self.entrada.side_effect = ["7", "2", ""]  # un número que no vale, luego la segunda IA, sin dirección
+        self.assertEqual(instalador.instalar([]), 0)
+        self.assertFalse(self.gemini.exists())
+        self.assertTrue(self.cursor.exists())
+        self.assertIn("No lo he añadido a Gemini CLI (no la has elegido)", self.salida.getvalue())
+        self.assertIn("No lo entiendo", self.salida.getvalue())
+
+    def test_intro_instala_en_todas(self):
+        self.cursor.parent.mkdir()
+        self.gemini.parent.mkdir()
+        self.terminal.return_value = True
+        self.entrada.side_effect = ["", ""]
+        self.assertEqual(instalador.instalar([]), 0)
+        self.assertTrue(self.gemini.exists() and self.cursor.exists())
+
     def test_sin_preguntas_comprueba_la_direccion_y_no_abre_sesion(self):
         self.cursor.parent.mkdir()
         self.terminal.return_value = True

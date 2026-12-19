@@ -40,8 +40,8 @@ El instalador lo hace todo solo:
 
 1. Si no lo tienes, instala [uv](https://docs.astral.sh/uv/), la herramienta que se encarga de Python.
 2. Instala el conector.
-3. Lo añade a todas las IAs que encuentre en tu ordenador. Antes de cambiar sus ajustes, guarda una copia
-   (`.antes-blackboard-mcp.bak`), y no toca otros conectores.
+3. Te enseña las IAs que ha encontrado en tu ordenador y te pregunta en cuáles lo instala (Intro = en todas).
+   Antes de cambiar sus ajustes, guarda una copia (`.antes-blackboard-mcp.bak`), y no toca otros conectores.
 4. Te pide **la dirección de tu Blackboard**: entra en el campus virtual de tu universidad con el navegador,
    copia la dirección que aparece arriba y pégala. Por ejemplo, `ev.us.es` en la Universidad de Sevilla.
 5. Te ofrece iniciar sesión: se abre una ventana del navegador con la página de tu universidad y entras con tu

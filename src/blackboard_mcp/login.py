@@ -112,7 +112,7 @@ async def main():
         print("Blackboard te reconoció, pero no se pudo guardar la sesión.", flush=True)
         return 1
     _guardar_sesion(cookies, base_url)
-    print("Sesión guardada. Ya puedes volver a Claude.", flush=True)
+    print("Sesión guardada. Ya puedes volver a tu IA.", flush=True)
     return 0
 
 

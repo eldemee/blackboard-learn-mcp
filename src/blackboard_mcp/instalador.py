@@ -3,6 +3,7 @@
 import asyncio
 import getopt
 import json
+import logging
 import os
 import re
 import shutil
@@ -174,7 +175,7 @@ class ActualizacionIncompleta(Exception):
 
 
 def _aplicaciones(comando):
-    """Cada operación devuelve si ya estaba instalado, o None si falta la app."""
+    """Cada IA: (si está en este ordenador, función que la cambia y devuelve si ya estaba)."""
     home = Path.home()
     if sys.platform == "win32":
         base = Path(os.environ.get("APPDATA") or home / "AppData/Roaming")
@@ -184,22 +185,15 @@ def _aplicaciones(comando):
         base = home / ".config"
 
     def archivo(ruta, **opciones):
-        return lambda: _json(ruta, comando, **opciones) if ruta.parent.is_dir() else None
+        return ruta.parent.is_dir(), lambda: _json(ruta, comando, **opciones)
 
-    def claude():
-        ejecutable = shutil.which("claude")
-        if ejecutable:
-            return _claude(ejecutable, comando)
-
-    def codex():
-        carpeta = Path(os.environ.get("CODEX_HOME") or home / ".codex").expanduser()
-        if carpeta.is_dir() or shutil.which("codex"):
-            return _codex(carpeta / "config.toml", comando)
+    claude = shutil.which("claude")
+    codex = Path(os.environ.get("CODEX_HOME") or home / ".codex").expanduser()
 
     return {
         "Claude Desktop": archivo(base / "Claude/claude_desktop_config.json"),
-        "Claude Code": claude,
-        "Codex": codex,
+        "Claude Code": (bool(claude), lambda: _claude(claude, comando)),
+        "Codex": (codex.is_dir() or bool(shutil.which("codex")), lambda: _codex(codex / "config.toml", comando)),
         "Gemini CLI": archivo(home / ".gemini/settings.json"),
         "Cursor": archivo(home / ".cursor/mcp.json"),
         "Windsurf": archivo(home / ".codeium/windsurf/mcp_config.json"),
@@ -209,13 +203,38 @@ def _aplicaciones(comando):
     }
 
 
-def _cambiar_apps(comando):
-    apps = _aplicaciones(comando)
-    ausentes, resumen = [], []
-    fallo = False
-    for nombre, cambiar in apps.items():
+def _elegir(presentes):
+    """Pregunta en qué IAs instalarlo. Intro = en todas."""
+    print("He encontrado estas IAs en tu ordenador:")
+    for n, nombre in enumerate(presentes, 1):
+        print(f"  {n}. {nombre}")
+    while True:
+        respuesta = _preguntar("¿En cuáles lo instalo? Pulsa Intro para instalarlo en todas, o escribe los números "
+                               "separados por comas (por ejemplo, 1,3):")
+        if not respuesta:
+            return presentes
         try:
-            existia = cambiar()
+            numeros = {int(x) for x in respuesta.replace(" ", ",").split(",") if x}
+        except ValueError:
+            numeros = set()
+        if numeros and all(1 <= n <= len(presentes) for n in numeros):
+            return [nombre for n, nombre in enumerate(presentes, 1) if n in numeros]
+        print(f"No lo entiendo. Escribe números del 1 al {len(presentes)}, o pulsa Intro para todas.")
+
+
+def _cambiar_apps(comando, interactivo=False):
+    apps = _aplicaciones(comando)
+    presentes = [nombre for nombre, (esta, _) in apps.items() if esta]
+    ausentes = [nombre for nombre in apps if nombre not in presentes]
+    elegidas = _elegir(presentes) if comando is not None and interactivo and len(presentes) > 1 else presentes
+    resumen = []
+    fallo = False
+    for nombre in presentes:
+        if nombre not in elegidas:
+            resumen.append(f"No lo he añadido a {nombre} (no la has elegido)")
+            continue
+        try:
+            existia = apps[nombre][1]()
         except ActualizacionIncompleta:
             fallo = True
             resumen.append(f"Quitado de {nombre}, pero no he podido volver a añadirlo. Inténtalo de nuevo.")
@@ -230,9 +249,7 @@ def _cambiar_apps(comando):
             fallo = True
             motivo = "no he podido cambiar la configuración. Cierra la app y vuelve a intentarlo"
         else:
-            if existia is None:
-                ausentes.append(nombre)
-            elif comando is None:
+            if comando is None:
                 resumen.append(f"Quitado de {nombre}" if existia else f"No estaba en {nombre}")
             elif existia:
                 resumen.append(f"Ya estaba en {nombre} (actualizado)")
@@ -240,7 +257,7 @@ def _cambiar_apps(comando):
                 resumen.append(f"Añadido a {nombre}")
             continue
         resumen.append(f"No lo he tocado en {nombre}: {motivo}")
-    encontradas = bool(resumen)
+    encontradas = bool(presentes)
     if ausentes:
         resumen.append("No he encontrado estas apps: " + ", ".join(ausentes))
     if comando is not None and "Claude Desktop" in ausentes:
@@ -289,6 +306,7 @@ def _sesion():
 
 
 def _opciones(args, opciones):
+    logging.getLogger("httpx").setLevel(logging.WARNING)  # sin líneas técnicas en pantalla
     for salida in (sys.stdout, sys.stderr):
         try:
             salida.reconfigure(encoding="utf-8", errors="replace")
@@ -310,13 +328,13 @@ def instalar(args):
     if opciones is None:
         return 1
     comando = opciones.get("--comando") or shutil.which("blackboard-learn-mcp") or sys.argv[0]
-    resumen, encontradas, fallo = _cambiar_apps(str(Path(comando).expanduser().absolute()))
+    interactivo = "--sin-preguntas" not in opciones and sys.stdin.isatty()
+    resumen, encontradas, fallo = _cambiar_apps(str(Path(comando).expanduser().absolute()), interactivo)
     if not encontradas:
         print(*resumen, sep="\n")
         print("Instala primero una IA (Claude, Codex, Gemini CLI, VS Code...) "
               "y vuelve a ejecutar el instalador.")
         return 1
-    interactivo = "--sin-preguntas" not in opciones and sys.stdin.isatty()
     try:
         if not _configurar(opciones.get("--direccion"), interactivo):
             fallo = True
