@@ -1,7 +1,7 @@
 #!/bin/sh
 set -e
 
-origen="${BLACKBOARD_MCP_ORIGEN:-https://github.com/eldemee/blackboard-learn-mcp/releases/download/v1.3.0/blackboard_learn_mcp-1.3.0-py3-none-any.whl}"
+origen="${BLACKBOARD_MCP_ORIGEN:-https://github.com/eldemee/blackboard-learn-mcp/releases/download/v1.3.1/blackboard_learn_mcp-1.3.1-py3-none-any.whl}"
 
 if ! command -v uv >/dev/null 2>&1; then
     echo "Preparando la instalación..."

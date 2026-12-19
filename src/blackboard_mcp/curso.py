@@ -93,7 +93,7 @@ async def subir_temporal(client, sesion, ruta_archivo):
 async def _columnas(client, curso):
     return await client._results(
         f"{V2}/{curso['internal_id']}/gradebook/columns?fields=id,name,displayName,grading,score&limit=100",
-        strict=True,
+        "las columnas del libro de calificaciones", strict=True,
     )
 
 

@@ -100,6 +100,27 @@ class EscrituraBasica(unittest.IsolatedAsyncioTestCase):
             "grading": {"due": UTC, "attemptsAllowed": 2}, "availability": {"available": "Yes"},
         })
 
+    async def test_intentos_se_validan_antes_del_adjunto(self):
+        curso = self.api["GET", CURSOS][0]["course"]
+        for vista, intentos, motivo in (("Classic", 0, "a partir de 1"), ("Ultra", 11, "10 intentos"),
+                                        ("UltraPreview", 11, "10 intentos")):
+            curso["ultraStatus"] = vista
+            texto = await server.profesor_crear_tarea("docente", "A", intentos=intentos, archivo=str(self.pdf))
+            self.assertIn(motivo, texto)
+            self.assertEqual(self.operaciones(), [])
+        for vista, intentos in (("Ultra", 10), ("Classic", 11)):
+            curso["ultraStatus"] = vista
+            self.assertIn("ID t1", await server.profesor_crear_tarea("docente", "A", intentos=intentos))
+            self.assertEqual(json.loads(self.peticiones[-1].content)["grading"]["attemptsAllowed"], intentos)
+
+    async def test_consulta_la_vista_si_falta_en_la_matricula(self):
+        ruta = "/learn/api/public/v3/courses/docente"
+        self.api["GET", ruta] = {"ultraStatus": "Ultra"}
+        texto = await server.profesor_crear_tarea("docente", "A", intentos=11, archivo=str(self.pdf))
+        self.assertIn("10 intentos", texto)
+        self.assertEqual(self.operaciones(), [("GET", ruta)])
+        self.assertEqual(self.peticiones[-1].url.params["fields"], "ultraStatus")
+
     async def test_tarea_programada_con_archivo_y_carpeta(self):
         resultado = await server.profesor_crear_tarea("docente", "Ensayo", carpeta="Temas",
                                                       visible_desde=f"{FUTURA:%d/%m/%Y %H:%M}", archivo=str(self.pdf))

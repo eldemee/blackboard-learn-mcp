@@ -15,7 +15,9 @@ import httpx
 from mcp.server.fastmcp import FastMCP
 
 from . import config, participacion, profesor
-from .blackboard_client import BlackboardClient, BlackboardUnavailable, SessionExpired, fmt_date, parse_date
+from .blackboard_client import (
+    BlackboardClient, BlackboardUnavailable, SessionExpired, fmt_date, parse_date, temporary_error,
+)
 
 mcp = FastMCP("Blackboard")
 log = logging.getLogger("blackboard")
@@ -59,10 +61,16 @@ async def _comprobar_direccion(base_url: str) -> str:
     except Exception:
         return (f"No se puede conectar con {base_url}. Comprueba tu conexión a internet y la dirección "
                 f"de tu Blackboard en Claude: {_DONDE_CONFIGURAR}.")
+    if error := temporary_error(resp.status_code):
+        return error
     final = f"{resp.url.scheme}://{resp.url.netloc.decode()}"
     if urlsplit(final).netloc.lower() != urlsplit(base_url).netloc.lower():
         return (f"La dirección {base_url} lleva a {final}. Pon {final} como dirección de tu Blackboard "
                 f"en Claude: {_DONDE_CONFIGURAR}.")
+    if resp.status_code == 403:
+        return (f"Blackboard no te deja ver la versión (403). Abre {base_url} en el navegador. "
+                "Si no parece un Blackboard Learn, comprueba la dirección. Si es tu campus, "
+                "consulta con el soporte de tu universidad.")
     try:
         es_blackboard = resp.status_code == 200 and "learn" in resp.json()
     except ValueError:
@@ -134,9 +142,7 @@ def _error_claro(e: Exception) -> str:
         return "**No se puede conectar con Blackboard.** Comprueba tu conexión a internet y vuelve a intentarlo."
     if isinstance(e, httpx.TimeoutException):
         return "**Blackboard tarda demasiado en responder.** Prueba otra vez en un rato."
-    if isinstance(e, BlackboardUnavailable):
-        return f"**Blackboard no responde bien.** {e}"
-    if isinstance(e, (ValueError, PermissionError)):
+    if isinstance(e, (ValueError, PermissionError, BlackboardUnavailable)):
         return f"**No se ha podido hacer.** {e}"
     return f"**Error inesperado:** {type(e).__name__}: {e}"
 
@@ -328,8 +334,6 @@ async def ver_anuncios(internal_id: str = "", limite: int = 10) -> str:
     - limite: cuántos anuncios devolver.
     """
     client = get_client()
-    if internal_id.strip():
-        await client._course(internal_id.strip(), strict=True)
     items = await client.get_announcements(internal_id=internal_id.strip() or None, limit=limite)
     return _fmt_announcements(items)
 
@@ -400,6 +404,8 @@ async def leer_archivo(url: str, pagina_inicio: int = 1, max_paginas: int = 40) 
     El archivo queda guardado en disco; la ruta va en la respuesta por si hace falta verlo entero
     (imágenes, fórmulas).
     """
+    if pagina_inicio < 1 or max_paginas < 1:
+        raise ValueError("Indica pagina_inicio y max_paginas a partir de 1.")
     path, data = await get_client().read_file(url, pagina_inicio, max_paginas)
     head = [f"# {path.name}", f"Guardado en: `{path}`"]
     if data is None:
@@ -409,6 +415,9 @@ async def leer_archivo(url: str, pagina_inicio: int = 1, max_paginas: int = 40) 
         last = pages[-1][0]
         head.append(f"{data['unidad']}s {pages[0][0]}–{last} de {data['total']}"
                     + (f" (para seguir: pagina_inicio={last + 1})" if last < data["total"] else ""))
+    elif not pages and data["unidad"] in ("Archivo", "Documento"):
+        head.append(f"No hay {data['unidad'].lower()}s adicionales. La página {pagina_inicio} queda fuera de rango. "
+                    "Este formato se lee completo en una sola página.")
     elif not pages:
         head.append(f"No hay {data['unidad'].lower()}s desde la {pagina_inicio}; el archivo tiene {data['total']}.")
     if pages and not any(text for _, text in pages):
@@ -553,7 +562,7 @@ async def listar_cursos(todos: bool = False) -> str:
 @_safe
 async def ver_profesores(internal_id: str) -> str:
     """Profesores de un curso con su email. Usa listar_cursos para el internal_id (p. ej. _58996_1)."""
-    return _json(await get_client().get_course_instructors(internal_id))
+    return _json(await get_client().get_course_instructors(internal_id.strip()))
 
 
 @mcp.tool()

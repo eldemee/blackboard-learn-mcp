@@ -123,6 +123,76 @@ class Profesor(unittest.IsolatedAsyncioTestCase):
         self.assertIn("8 / 10", notas)
         self.assertIn("profesor_resumen_notas", notas)
 
+    async def test_fallo_notas_propias_no_inventa_entregas_pendientes(self):
+        self.api[CALENDARIO] = [{"id": "p1", "calendarId": "estudio", "type": "GradebookColumn",
+                                 "title": "Ensayo", "end": "2020-03-01T10:00:00Z"}]
+        self.api["/learn/api/v1/users/me"] = {"id": "yo"}
+        for cid in ("docente", "estudio"):
+            self.api[f"/learn/api/v1/courses/{cid}/announcements"] = []
+        base = "/learn/api/public/v2/courses/estudio/gradebook"
+        self.api[base + "/columns"] = [actividad("p1")]
+        for codigo, motivo in ((403, "Blackboard no te deja ver"), (500, "Prueba más tarde")):
+            self.api[base + "/users/yo"] = codigo
+            for texto in (await server.ver_tareas(), await server.resumen(), await server.ver_notas("estudio")):
+                self.assertIn("estado desconocido", texto)
+                self.assertIn(motivo, texto)
+                self.assertIn("tus notas", texto)
+                self.assertNotIn("sin entregar", texto)
+                self.sin_datos_privados(texto)
+        self.api[base + "/users/yo"] = []
+        self.assertIn("Vencidas sin entregar", await server.ver_tareas())
+
+    async def test_matriculaciones_incompletas_no_se_guardan(self):
+        cursos = self.api[CURSOS]
+        self.api[CURSOS] = {"results": cursos[:1], "paging": {"nextPage": CURSOS + "?offset=1"}}
+        self.api[CURSOS + "?offset=1"] = 403
+        self.assertIn("Blackboard no te deja ver tus matriculaciones", await server.listar_cursos())
+        self.api[CURSOS] = cursos
+        self.assertEqual(len(json.loads(await server.listar_cursos())), 2)
+        self.assertEqual(len(self.peticiones), 3)
+
+    async def test_lectura_denegada_identifica_el_recurso(self):
+        self.api[CALENDARIO] = self.api["/learn/api/v1/users/me"] = self.api[V1 + "/users"] = 403
+        self.api["/learn/api/v1/courses/estudio/contents"] = 403
+        self.api["/learn/api/v1/courses/estudio/announcements"] = 403
+        for herramienta, args, recurso in (
+            (server.ver_tareas, (), "calendario"), (server.mi_perfil, (), "perfil"),
+            (server.ver_profesores, ("docente",), "profesores"), (server.ver_anuncios, ("estudio",), "anuncios"),
+            (server.ver_contenido_curso, ("estudio",), "contenido"), (server.ver_enunciados, ("estudio",), "contenido"),
+            (server.listar_descargables_curso, ("estudio",), "contenido"),
+            (server.descargar_materiales_curso, ("estudio",), "contenido"),
+        ):
+            with self.subTest(herramienta=herramienta.__name__):
+                texto = await herramienta(*args)
+                self.assertIn("Blackboard no te deja ver", texto)
+                self.assertIn(recurso, texto)
+                self.assertNotIn("Errores: 0", texto)
+                self.sin_datos_privados(texto)
+        self.api[V1 + "/users"] = 404
+        texto = await server.ver_profesores("docente")
+        self.assertIn("No encuentro el curso", texto)
+        self.assertIn("listar_cursos", texto)
+
+    async def test_fallo_temporal_en_consultas_estrictas_y_parciales(self):
+        self.api[V1 + "/discussions"] = self.api[V1 + "/rubrics"] = 500
+        self.api[COLUMNAS] = [actividad("Test")]
+        self.api[COLUMNAS + "/Test/attempts"] = self.api[COLUMNAS + "/Test/users"] = 500
+        self.api[V1 + "/contents"] = 500
+        for herramienta in (server.ver_foros, server.profesor_rubricas, server.profesor_revisar_curso,
+                            server.profesor_pendientes_de_corregir, server.profesor_resumen_notas):
+            texto = await herramienta("docente")
+            self.assertIn("500", texto)
+            self.assertIn("Prueba más tarde", texto)
+            self.assertNotIn("permisos", texto)
+            self.assertNotIn("Ultra", texto)
+            self.sin_datos_privados(texto)
+
+    async def test_parametros_invalidos_sin_consultas(self):
+        for texto in (await server.ver_tareas(-1, 0), await server.ver_tareas(0, -1),
+                      await server.ver_anuncios("docente", 0), await server.ver_anuncios(limite=-1)):
+            self.assertIn("Indica", texto)
+        self.assertEqual(self.peticiones, [])
+
     async def test_pendientes_orden_filtros_y_paginacion(self):
         self.api[CURSOS].append(matricula("otro", "Grader"))
         self.api[COLUMNAS] = [actividad("Final"), actividad("Inicio", "2026-03-10T12:00:00Z"),
@@ -220,7 +290,8 @@ class Profesor(unittest.IsolatedAsyncioTestCase):
         texto = await server.profesor_revisar_curso("docente")
         for problema in ("Sin fecha límite\n- Ensayo", "Sin puntos\n- Ensayo", "ya pasadas\n- A",
                          "Contenido oculto a los alumnos\n- Carpeta", "Texto (solo se ve el título)",
-                         "mismo día", "A, B", "sin rúbrica asociada\n- Ensayo", "permisos\n- B"):
+                         "mismo día", "A, B", "sin rúbrica asociada\n- Ensayo", "comprobar la rúbrica\n- B",
+                         "Blackboard no te deja ver las rúbricas asociadas"):
             self.assertIn(problema, texto)
         self.assertNotIn("Abierto", texto)
         self.assertNotIn("Suma", texto)

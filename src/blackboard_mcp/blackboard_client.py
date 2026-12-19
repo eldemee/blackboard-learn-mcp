@@ -52,6 +52,30 @@ class BlackboardUnavailable(Exception):
     """Blackboard no responde bien (caído, en mantenimiento...): no es cosa de la sesión."""
 
 
+class BlackboardNotFound(BlackboardUnavailable):
+    """Blackboard no encontró el recurso solicitado."""
+
+
+def temporary_error(code):
+    if code >= 500 or code == 429:
+        return f"Blackboard no responde ahora (código {code}). Prueba más tarde."
+    return ""
+
+
+def _check_read(resp, recurso):
+    code = resp.status_code
+    if code == 401 or _is_login_url(resp.url):
+        raise SessionExpired()
+    if code == 403:
+        raise PermissionError(f"Blackboard no te deja ver {recurso} (403). Comprueba tus permisos.")
+    if code == 404:
+        raise BlackboardNotFound(f"Blackboard no encontró {recurso} (404).")
+    if error := temporary_error(code):
+        raise BlackboardUnavailable(f"No se pudo consultar {recurso}. {error}")
+    if code != 200:
+        raise BlackboardUnavailable(f"No se pudo consultar {recurso} (código {code}).")
+
+
 def load_cookies(base_url):
     """Cookies de session.json, solo si son de este Blackboard."""
     path = config.session_file()
@@ -131,6 +155,11 @@ def _current_courses(courses):
     return recent or courses
 
 
+def _column_grade(by_column, column_id):
+    """None indica una consulta fallida y {} una columna sin nota."""
+    return by_column.get(column_id, {}) if by_column is not None else None
+
+
 def _grade_value(g):
     dg = g.get("displayGrade") or {}
     for value in (dg.get("text"), dg.get("score"), g.get("text"), g.get("score")):
@@ -141,6 +170,8 @@ def _grade_value(g):
 
 def _grade_status(g, attemptable=True):
     """Estado legible de una nota de un alumno (registro de gradebook/users/{id})."""
+    if g is None:  # No se pudo consultar el libro de notas.
+        return "estado desconocido"
     if not g:
         return "sin entregar" if attemptable else "sin nota"
     if g.get("exempt"):
@@ -217,25 +248,20 @@ class BlackboardClient:
         if texto not in self.avisos:
             self.avisos.append(texto)
 
-    async def _get_json(self, path):
-        """GET a la API. Sesión caducada -> SessionExpired; otros fallos -> None (y un aviso)."""
+    async def _get_json(self, path, recurso):
+        """GET a la API. Un fallo de lectura nunca equivale a una respuesta vacía."""
         self._ensure_session()
         client = await self._get_client()
         async with self._sem:
             resp = await client.get(f"{self.base_url}{path}")
-        if resp.status_code == 401 or _is_login_url(resp.url):
-            raise SessionExpired()
-        if resp.status_code != 200:
-            log.warning("GET %s -> %s", path, resp.status_code)
-            if resp.status_code >= 500 or resp.status_code == 429:
-                self._avisar(f"Blackboard no ha respondido bien a una consulta (código {resp.status_code}): "
-                             "la información puede estar incompleta. Prueba otra vez en un rato.")
-            return None
+        _check_read(resp, recurso)
         try:
-            return resp.json()
+            data = resp.json()
         except ValueError:
-            self._avisar("Blackboard ha devuelto una página en vez de datos: la información puede estar incompleta.")
-            return None
+            data = None
+        if not isinstance(data, dict):
+            raise BlackboardUnavailable(f"Blackboard no devolvió datos válidos al consultar {recurso}.")
+        return data
 
     async def _write(self, method, path, *, session, json=None, files=None):
         """Escribe con la sesión comprobada y devuelve el objeto que confirma la operación."""
@@ -269,6 +295,8 @@ class BlackboardClient:
                 raise PermissionError("Blackboard no te deja hacerlo. Comprueba tus permisos en el curso.")
             raise PermissionError("Blackboard no te deja hacerlo en este curso: comprueba que eres profesor "
                                   "y que tu universidad lo permite")
+        if error := temporary_error(resp.status_code):
+            raise BlackboardUnavailable(error)
         if not resp.is_success:
             raise BlackboardUnavailable(f"Blackboard rechazó la operación (código {resp.status_code}).")
         if method == "DELETE" and not resp.content:
@@ -292,16 +320,16 @@ class BlackboardClient:
                                         "Revisa el curso antes de repetir la operación.")
         return data
 
-    async def _results(self, path, all_pages=True, *, strict=False, max_results=None):
+    async def _results(self, path, recurso, *, all_pages=True, strict=False, max_results=None):
         """Sigue la paginación. En modo estricto no da por bueno un recuento incompleto."""
         results = []
         original = path
         offset = 0
         for _ in range(MAX_PAGES if all_pages else 1):
-            data = await self._get_json(path) or {}
-            if strict and not isinstance(data.get("results"), list):
-                raise BlackboardUnavailable("No se pudo completar la consulta. Comprueba tus permisos en el curso.")
-            results.extend(data.get("results", []))
+            data = await self._get_json(path, recurso)
+            if not isinstance(data.get("results"), list):
+                raise BlackboardUnavailable(f"Blackboard no devolvió la lista al consultar {recurso}.")
+            results.extend(data["results"])
             if max_results and len(results) >= max_results:
                 return results[:max_results]
             next_page = (data.get("paging") or {}).get("nextPage")
@@ -331,14 +359,14 @@ class BlackboardClient:
 
     async def user_id(self):
         if not self._user_id:
-            me = await self._get_json("/learn/api/v1/users/me")
+            me = await self._get_json("/learn/api/v1/users/me", "tu perfil")
             if not me or not me.get("id"):
                 raise BlackboardUnavailable("Blackboard no responde ahora mismo. Prueba otra vez en un rato.")
             self._user_id = me["id"]
         return self._user_id
 
     async def get_user_info(self):
-        data = await self._get_json("/learn/api/v1/users/me") or {}
+        data = await self._get_json("/learn/api/v1/users/me", "tu perfil")
         full_name = data.get("name", "")
         if not full_name:
             full_name = f"{data.get('givenName', '')} {data.get('familyName', '')}".strip()
@@ -349,11 +377,12 @@ class BlackboardClient:
             "id": data.get("id", ""),
         }
 
-    async def get_courses(self, todos=False, *, refresh=False):
-        """Cursos matriculados: los del año actual, o todos con todos=True."""
+    async def _load_courses(self, refresh):
         self._reload_cookies_if_changed()  # No reutilizar los roles de otra sesión.
         if refresh or self._courses is None or time.time() - self._courses_time > 600:
-            memberships = await self._results("/learn/api/v1/users/me/memberships?expand=course&limit=200")
+            self._courses = None
+            memberships = await self._results("/learn/api/v1/users/me/memberships?expand=course&limit=200",
+                                              "tus matriculaciones", strict=True)
             courses = []
             for m in memberships:
                 c = m.get("course") or {}
@@ -367,16 +396,21 @@ class BlackboardClient:
                     "nombre": c.get("name", ""),
                     "_creado": c.get("createdDate") or m.get("enrollmentDate") or "",
                     "_organizacion": bool(c.get("isOrganization")),
+                    "_vista": c.get("ultraStatus"),
                 })
             self._courses, self._courses_time = courses, time.time()
 
-        courses = self._courses
+        return self._courses
+
+    async def get_courses(self, todos=False, *, refresh=False):
+        """Cursos matriculados: los del año actual, o todos con todos=True."""
+        courses = await self._load_courses(refresh)
         if not todos:
             courses = _current_courses([c for c in courses if not c["_organizacion"]])
         return [{k: v for k, v in c.items() if not k.startswith("_")} for c in courses]
 
     async def _course(self, internal_id, strict=False, *, refresh=False):
-        for c in await self.get_courses(todos=True, refresh=refresh):
+        for c in await self._load_courses(refresh):
             if c["internal_id"] == internal_id:
                 return c
         if strict:
@@ -385,9 +419,13 @@ class BlackboardClient:
         return {"internal_id": internal_id, "asignatura": internal_id, "nombre": internal_id, "id": ""}
 
     async def get_course_instructors(self, internal_id):
-        users = await self._results(
-            f"/learn/api/public/v1/courses/{internal_id}/users?role=Instructor&expand=user&limit=100"
-        )
+        try:
+            users = await self._results(
+                f"/learn/api/public/v1/courses/{internal_id}/users?role=Instructor&expand=user&limit=100",
+                "los profesores del curso",
+            )
+        except BlackboardNotFound:
+            raise ValueError(f"No encuentro el curso «{internal_id}». Comprueba su internal_id con listar_cursos.") from None
         instructors = []
         for u in users:
             if u.get("courseRoleId") not in ("Instructor", "TeachingAssistant"):
@@ -403,11 +441,14 @@ class BlackboardClient:
 
     async def get_announcements(self, internal_id=None, limit=10):
         """Anuncios de un curso, o de todos los del año actual, del más nuevo al más viejo."""
-        courses = [await self._course(internal_id)] if internal_id else await self.get_courses()
+        if limit < 1:
+            raise ValueError("Indica un valor de al menos 1 para el parámetro limite.")
+        courses = [await self._course(internal_id, strict=True)] if internal_id else await self.get_courses()
 
         async def _one(course):
             items = await self._results(
                 f"/learn/api/v1/courses/{course['internal_id']}/announcements?limit=50",
+                f"los anuncios de {course['asignatura']}",
                 all_pages=limit > 50, max_results=max(50, limit),
             )
             out = []
@@ -434,13 +475,16 @@ class BlackboardClient:
 
     async def get_tasks(self, dias_atras=14, dias_adelante=60):
         """Entregas y eventos del calendario, con el estado de cada entrega."""
+        if dias_atras < 0 or dias_adelante < 0:
+            raise ValueError("Indica valores de cero o más para dias_atras y dias_adelante.")
         now = datetime.now(timezone.utc)
         start, end = now - timedelta(days=dias_atras), now + timedelta(days=dias_adelante)
         items, seen = [], set()
         while start < end:  # la API no deja pedir más de 16 semanas de golpe
             stop = min(start + timedelta(days=100), end)
             for item in await self._results(
-                f"/learn/api/public/v1/calendars/items?since={_iso(start)}&until={_iso(stop)}&limit=200"
+                f"/learn/api/public/v1/calendars/items?since={_iso(start)}&until={_iso(stop)}&limit=200",
+                "el calendario de tareas",
             ):
                 if item.get("id") not in seen:
                     seen.add(item.get("id"))
@@ -451,14 +495,10 @@ class BlackboardClient:
         student_ids = {i["calendarId"] for i in items if i.get("type") == "GradebookColumn"
                        and i.get("calendarId") and courses[i["calendarId"]].get("rol") != "profesor"}
         grades = {}
-
-        async def _load_grades(course_id):
-            for g in await self._results(f"/learn/api/public/v2/courses/{course_id}/gradebook/users/{uid}?limit=200"):
-                grades[course_id, g.get("columnId")] = g
-
         if student_ids:
             uid = await self.user_id()
-            await asyncio.gather(*(_load_grades(cid) for cid in student_ids))
+            groups = await asyncio.gather(*(self._own_grades(cid, uid) for cid in student_ids))
+            grades = dict(zip(student_ids, groups))
 
         tasks = []
         for item in items:
@@ -472,10 +512,9 @@ class BlackboardClient:
             if is_column:
                 if course.get("rol") == "profesor":
                     estado = "(eres profesor)"
-                elif cid in student_ids:
-                    estado = _grade_status(grades.get((cid, item.get("id"))), props.get("attemptable", True))
                 else:
-                    estado = "estado desconocido"
+                    g = _column_grade(grades.get(cid), item.get("id"))
+                    estado = _grade_status(g, props.get("attemptable", True))
             tasks.append({
                 "asignatura": course["asignatura"],
                 "titulo": item.get("title", ""),
@@ -488,26 +527,36 @@ class BlackboardClient:
         tasks.sort(key=lambda t: t["fecha"] or "")
         return tasks
 
+    async def _own_grades(self, internal_id, uid):
+        """Diccionario por columna, vacío si no hay notas y None si no se pudieron consultar."""
+        try:
+            rows = await self._results(f"/learn/api/public/v2/courses/{internal_id}/gradebook/users/{uid}?limit=200",
+                                       f"tus notas del curso {internal_id}", strict=True)
+        except (PermissionError, BlackboardUnavailable) as exc:
+            self._avisar(f"{exc} La información puede estar incompleta.")
+            return None
+        return {g.get("columnId"): g for g in rows}
+
     async def get_grades(self, internal_id):
         """Tus notas de un curso: cada elemento calificable con tu nota y su estado."""
         uid = await self.user_id()
-        columns, user_grades = await asyncio.gather(
-            self._results(f"/learn/api/public/v2/courses/{internal_id}/gradebook/columns?limit=200"),
-            self._results(f"/learn/api/public/v2/courses/{internal_id}/gradebook/users/{uid}?limit=200"),
+        columns, by_column = await asyncio.gather(
+            self._results(f"/learn/api/public/v2/courses/{internal_id}/gradebook/columns?limit=200",
+                          "las columnas del libro de calificaciones"),
+            self._own_grades(internal_id, uid),
         )
-        by_column = {g.get("columnId"): g for g in user_grades}
         results = []
         for col in columns:
-            g = by_column.get(col.get("id"), {})
+            g = _column_grade(by_column, col.get("id"))
             grading = col.get("grading") or {}
             attemptable = grading.get("type") == "Attempts" and grading.get("attemptsAllowed") != 0
             results.append({
                 "elemento": col.get("name", ""),
-                "nota": _grade_value(g),
+                "nota": _grade_value(g or {}),
                 "sobre": (col.get("score") or {}).get("possible"),
                 "estado": _grade_status(g, attemptable),
                 "fecha_limite": fmt_date((col.get("grading") or {}).get("due")),
-                "comentario": _strip_html(g.get("feedback") or ""),
+                "comentario": _strip_html((g or {}).get("feedback") or ""),
             })
         return results
 
@@ -524,7 +573,7 @@ class BlackboardClient:
                 path = f"/learn/api/v1/courses/{internal_id}/contents/{parent_id}/children?limit=100"
             else:
                 path = f"/learn/api/v1/courses/{internal_id}/contents?limit=100&expand=children"
-            return await self._results(path)
+            return await self._results(path, "el contenido del curso")
 
         def _record(item, trail):
             title = item.get("title", "") or "Sin título"
@@ -644,7 +693,7 @@ class BlackboardClient:
             except SessionExpired:
                 raise
             except Exception as e:
-                errors.append({**entry, "error": f"{type(e).__name__}: {e}"})
+                errors.append({**entry, "error": str(e) or "No se pudo descargar el archivo."})
 
         index_path = dest / "download_index.md"
         _write_download_index(index_path, files, skipped_links, errors)
@@ -667,11 +716,18 @@ class BlackboardClient:
         dest = Path(dest_folder)
         dest.mkdir(parents=True, exist_ok=True)
 
-        async with client.stream("GET", url) as response:
-            if response.status_code == 401 or _is_login_url(response.url):
-                raise SessionExpired()  # en vez del archivo llega la página para entrar
-            if response.status_code >= 400:
-                raise BlackboardUnavailable(f"Blackboard no ha dado el archivo (código {response.status_code}).")
+        previous, headers = None, {}
+        if reuse:
+            key = hashlib.sha256(f"{dest.resolve()}\n{url}".encode()).hexdigest()
+            metadata = config.cache_dir() / "validadores" / f"{key}.json"
+            previous, headers = _conditional_download(metadata, dest, taken)
+
+        async with client.stream("GET", url, headers=headers) as response:
+            if response.status_code == 304 and previous is not None and previous.is_file():
+                if taken is not None:
+                    taken.add(previous)
+                return previous, True
+            _check_read(response, "el archivo")
             ctype = response.headers.get("content-type", "").lower()
             file_name = _filename_from_response(response.headers, str(response.url), fallback_name)
             suffix = Path(file_name).suffix.lower()
@@ -690,16 +746,14 @@ class BlackboardClient:
                     save_path = dest / f"{Path(file_name).stem} ({n}){Path(file_name).suffix}"
                     n += 1
                 taken.add(save_path)
-            size = response.headers.get("content-length")
-            if reuse and save_path.exists() and save_path.stat().st_size > 0 \
-                    and (size is None or int(size) == save_path.stat().st_size):
-                return save_path, True
             partial = save_path.with_name(save_path.name + ".part")
             try:
                 with open(partial, "wb") as f:
                     async for chunk in response.aiter_bytes(chunk_size=1024 * 1024):
                         f.write(chunk)
                 partial.replace(save_path)
+                if reuse:
+                    _save_validators(metadata, save_path, response.headers)
             finally:
                 partial.unlink(missing_ok=True)
 
@@ -886,6 +940,43 @@ def _filename_from_response(headers, url, fallback_name):
     return _safe_filename(file_name)
 
 
+def _conditional_download(metadata, dest, taken):
+    """Solo revalidar si sigue en disco la copia que recibió esos validadores."""
+    try:
+        data = json.loads(metadata.read_text(encoding="utf-8"))
+        name = data["name"]
+        if not name or Path(name).name != name or name == "..":
+            return None, {}
+        path = dest / name
+        info = path.stat()
+        if (taken and path in taken) or [info.st_size, info.st_mtime_ns] != data["stat"]:
+            return None, {}
+        headers = {}
+        if data.get("etag"):
+            headers["If-None-Match"] = data["etag"]
+        if data.get("modified"):
+            headers["If-Modified-Since"] = data["modified"]
+        if headers:
+            return path, headers
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return None, {}
+
+
+def _save_validators(metadata, path, headers):
+    etag, modified = headers.get("etag"), headers.get("last-modified")
+    try:
+        if not etag and not modified:
+            metadata.unlink(missing_ok=True)
+            return
+        info = path.stat()
+        data = {"name": path.name, "stat": [info.st_size, info.st_mtime_ns], "etag": etag, "modified": modified}
+        metadata.parent.mkdir(parents=True, exist_ok=True)
+        metadata.write_text(json.dumps(data), encoding="utf-8")
+    except OSError:
+        log.warning("No se pudieron guardar los validadores de la descarga.")
+
+
 def _unique_path(path):
     if not path.exists():
         return path
@@ -902,24 +993,26 @@ def _unique_path(path):
 
 def _write_download_index(index_path, files, skipped_links, errors=None):
     errors = errors or []
-    lines = ["# Blackboard Downloads", ""]
+    tipos = {"slides": "diapositivas", "data-code": "datos y código", "archive": "archivo comprimido",
+             "pdf": "PDF", "video": "vídeo"}
+    lines = ["# Descargas de Blackboard", ""]
     if files:
-        lines.append("## Downloaded")
+        lines.append("## Archivos descargados")
         for item in files:
             lines.append(f"- `{item['saved_path']}`" + (" (ya estaba)" if item.get("ya_estaba") else ""))
             source = next((p for p in item.get("content_path", []) if p != "ultraDocumentBody"), item.get("content_title", ""))
             kind = item.get("kind") or _material_kind(item)
-            lines.append(f"  Type: {kind} | Source: {source} | Original: {item.get('name', '')}")
+            lines.append(f"  Tipo: {tipos.get(kind, 'material')} | Origen: {source} | Nombre original: {item.get('name', '')}")
     else:
-        lines.append("No downloadable files were found.")
+        lines.append("No se ha descargado ningún archivo.")
 
     if skipped_links:
-        lines.extend(["", "## Links Not Downloaded Automatically"])
+        lines.extend(["", "## Enlaces sin descarga automática"])
         for item in skipped_links:
             lines.append(f"- {item.get('name', '')}: {item.get('url', '')}")
 
     if errors:
-        lines.extend(["", "## Download Errors"])
+        lines.extend(["", "## Errores de descarga"])
         for item in errors:
             lines.append(f"- {item.get('name', '')}: {item.get('error', '')}")
 
@@ -983,6 +1076,9 @@ def extract_text(path, pagina_inicio=1, max_paginas=40):
                     parts.append(f"[Notas del orador] {notes}")
             pages.append((i + 1, "\n".join(parts)))
         return {"unidad": "Diapositiva", "total": len(slides), "paginas": pages}
+
+    if first and (ext == ".docx" or ext in TEXT_EXTENSIONS):
+        return {"unidad": "Documento" if ext == ".docx" else "Archivo", "total": 1, "paginas": []}
 
     if ext == ".docx":
         import docx

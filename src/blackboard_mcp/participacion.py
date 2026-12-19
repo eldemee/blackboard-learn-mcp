@@ -2,7 +2,7 @@
 
 from datetime import datetime, timezone
 
-from .blackboard_client import BlackboardUnavailable, _strip_html, fmt_date, parse_date
+from .blackboard_client import _strip_html, fmt_date, parse_date
 from .curso import (
     V1, V2, _columnas, _es_entrega, _nombre, buscar_elemento, sesion_curso, subir_temporal, texto_html, validar_id,
 )
@@ -56,9 +56,9 @@ async def entregar_tarea(client, internal_id, tarea, ruta_archivo="", texto="", 
 
 async def _foros(client, internal_id):
     try:
-        return await client._results(f"{V1}/{internal_id}/discussions?limit=100", strict=True)
-    except BlackboardUnavailable as exc:
-        raise BlackboardUnavailable(f"{exc} La API de foros requiere un curso Ultra.") from exc
+        return await client._results(f"{V1}/{internal_id}/discussions?limit=100", "los foros del curso", strict=True)
+    except PermissionError as exc:
+        raise PermissionError(f"{exc} La API de foros requiere un curso Ultra.") from exc
 
 
 async def ver_foros(client, internal_id):
@@ -91,7 +91,7 @@ async def leer_foro(client, internal_id, foro):
     elegido, ruta = await _debate(client, internal_id, foro)
     # /messages incluye el parentId de las respuestas. Pedimos uno más para detectar el recorte.
     mensajes = await client._results(f"{ruta}?status=Published&sort=createdDate(desc)&limit=100",
-                                     strict=True, max_results=101)
+                                     "los mensajes del foro", strict=True, max_results=101)
     mensajes.sort(key=lambda m: fecha.timestamp() if (fecha := parse_date(_fecha_mensaje(m))) else 0)
     lineas = [f"## {elegido['title']}"]
     if not mensajes:

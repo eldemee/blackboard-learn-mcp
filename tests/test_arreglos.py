@@ -153,18 +153,27 @@ class SoloCaducaSiCaduca(unittest.IsolatedAsyncioTestCase):
             await c.user_id()
         await c.close()
 
-    async def test_un_error_500_avisa_de_que_falta_informacion(self):
+    async def test_un_error_500_no_parece_una_lista_vacia(self):
         c = cliente(lambda req: httpx.Response(500))
-        self.assertEqual(await c._results("/learn/api/x"), [])
-        self.assertEqual(len(c.avisos), 1)
+        with self.assertRaisesRegex(BlackboardUnavailable, "500.*Prueba más tarde"):
+            await c._results("/learn/api/x", "los datos")
         await c.close()
 
 
 class Descargas(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        self.c = cliente(lambda req: pdf("enunciado.pdf", req.url.path.encode()))
+        def responder(req):
+            etag = f'"{req.url.path}"'
+            if req.headers.get("If-None-Match") == etag:
+                return httpx.Response(304)
+            return pdf("enunciado.pdf", req.url.path.encode(), etag=etag)
+
+        self.c = cliente(responder)
         self.tmp = tempfile.TemporaryDirectory()
         self.d = Path(self.tmp.name)
+        cache = patch.object(config, "cache_dir", return_value=self.d / "cache")
+        cache.start()
+        self.addCleanup(cache.stop)
 
     async def asyncTearDown(self):
         await self.c.close()
@@ -193,8 +202,67 @@ class Descargas(unittest.IsolatedAsyncioTestCase):
         # Repetir la descarga no duplica nada
         r2 = await self.c._download_entries(entradas, self.d)
         self.assertEqual(len(list(self.d.rglob("*.pdf"))), 3)
-        self.assertTrue(all(f["ya_estaba"] for f in r2["downloaded"]))
+        self.assertEqual([f["ya_estaba"] for f in r2["downloaded"]], [True] * 3)
+        self.assertEqual([f["saved_path"] for f in r2["downloaded"]], [f["saved_path"] for f in r["downloaded"]])
         self.assertEqual(list(self.d.rglob("*.part")), [])
+
+    async def test_lectura_condicional_y_cambio_del_mismo_tamano(self):
+        fecha = "Fri, 18 Dec 2026 10:00:00 GMT"
+        peticiones = []
+        respuestas = iter([
+            httpx.Response(200, content=b"uno", headers={"Last-Modified": fecha}),
+            httpx.Response(304),
+            httpx.Response(200, content=b"dos", headers={"ETag": '"2"', "Last-Modified": fecha}),
+            httpx.Response(200, content=b"tres"),
+            httpx.Response(200, content=b"otro"),
+        ])
+
+        def responder(req):
+            peticiones.append(req.headers)
+            return next(respuestas)
+
+        c = cliente(responder)
+        self.addAsyncCleanup(c.close)
+        for texto in ("uno", "uno", "dos", "tres", "otro"):
+            _, datos = await c.read_file("/guia.txt")
+            self.assertEqual(datos["paginas"], [(1, texto)])
+        self.assertEqual(peticiones[1]["If-Modified-Since"], fecha)
+        self.assertEqual(peticiones[2]["If-Modified-Since"], fecha)
+        self.assertEqual(peticiones[3]["If-None-Match"], '"2"')
+        self.assertEqual(peticiones[3]["If-Modified-Since"], fecha)
+        self.assertNotIn("If-Modified-Since", peticiones[4])
+        self.assertNotIn("If-None-Match", peticiones[4])
+
+    async def test_copia_modificada_o_borrada_se_descarga_de_nuevo(self):
+        url = "/apuntes"
+        ruta, _ = await self.c.download_file_as(url, self.d)
+        ruta.write_bytes(b"copia modificada")
+        for _ in range(2):
+            self.assertEqual(await self.c.download_file_as(url, self.d), (ruta, False))
+            self.assertEqual(ruta.read_text(), url)
+            ruta.unlink()
+
+    async def test_pagina_fuera_de_archivo_de_una_unidad(self):
+        c = cliente(lambda req: httpx.Response(200, content=b"Primera pagina"))
+        self.addAsyncCleanup(c.close)
+        with patch.object(server, "_client", c):
+            for ext in (".txt", ".csv", ".docx"):
+                texto = await server.leer_archivo("/guia" + ext, pagina_inicio=2)
+                self.assertIn("No hay", texto)
+                self.assertIn("página 2 queda fuera de rango", texto)
+                self.assertNotIn("Primera pagina", texto)
+            self.assertIn("a partir de 1", await server.leer_archivo("/guia.txt", pagina_inicio=0))
+
+    async def test_indice_en_espanol(self):
+        indice = self.d / "download_index.md"
+        bc._write_download_index(indice, [{"saved_path": "tema.pptx", "name": "tema.pptx"}],
+                                 [{"name": "web"}], [{"name": "otro", "error": "fallo"}])
+        texto = indice.read_text(encoding="utf-8")
+        for parte in ("Descargas de Blackboard", "Archivos descargados", "Tipo: diapositivas", "Origen:",
+                      "Nombre original:", "Enlaces sin descarga automática", "Errores de descarga"):
+            self.assertIn(parte, texto)
+        bc._write_download_index(indice, [], [])
+        self.assertIn("No se ha descargado ningún archivo", indice.read_text(encoding="utf-8"))
 
     async def test_version_nueva_se_vuelve_a_bajar(self):
         (self.d / "enunciado.pdf").write_text("viejo")
@@ -283,8 +351,8 @@ class Paginas(unittest.IsolatedAsyncioTestCase):
             {"results": [1, 2], "paging": {"nextPage": "/learn/api/x?offset=2"}},
             {"results": [3]},
         ])
-        self.assertEqual(await c._results("/learn/api/x"), [1, 2, 3])
-        c._get_json.assert_awaited_with("/learn/api/x?offset=2")
+        self.assertEqual(await c._results("/learn/api/x", "los datos"), [1, 2, 3])
+        c._get_json.assert_awaited_with("/learn/api/x?offset=2", "los datos")
 
 
 class Tareas(unittest.TestCase):
@@ -340,6 +408,21 @@ class InicioDeSesion(unittest.IsolatedAsyncioTestCase):
                           lambda **kw: real(transport=httpx.MockTransport(responder), **kw)):
             problema = await server._comprobar_direccion("https://campus.example")
         self.assertIn("no parece un Blackboard", problema)
+
+    async def test_error_de_version_no_guarda_ni_abre_ventana(self):
+        real = httpx.AsyncClient
+        transporte = httpx.MockTransport(lambda req: httpx.Response(codigo))
+        with patch.object(server.httpx, "AsyncClient", lambda **kw: real(transport=transporte, **kw)), \
+                patch.object(config, "blackboard_url", return_value=BASE), \
+                patch.object(config, "guardar_direccion") as guardar, patch.object(server.subprocess, "Popen") as abrir:
+            for codigo, motivo in ((403, "Blackboard no te deja ver la versión"), (500, "Blackboard no responde ahora")):
+                for texto in (await server.configurar_blackboard(BASE), await server.iniciar_sesion()):
+                    self.assertIn(motivo, texto)
+                    if codigo == 500:
+                        self.assertIn("Prueba más tarde", texto)
+                        self.assertNotIn("no parece", texto)
+            guardar.assert_not_called()
+            abrir.assert_not_called()
 
     async def test_falta_la_direccion(self):
         with patch.dict(os.environ, {"BLACKBOARD_URL": ""}), patch.object(server, "_client", None):

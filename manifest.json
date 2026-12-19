@@ -2,7 +2,7 @@
   "manifest_version": "0.4",
   "name": "blackboard-mcp",
   "display_name": "Blackboard",
-  "version": "1.3.0",
+  "version": "1.3.1",
   "description": "Pregunta a Claude por tus tareas, anuncios, notas y apuntes de Blackboard. Sirve para cualquier universidad con Blackboard Learn.",
   "long_description": "Consulta tus tareas, anuncios, notas y apuntes de Blackboard Learn (Ultra u Original). Cuando tú se lo pides, Claude también puede entregar tus tareas y escribir en los foros de Ultra. Los profesores pueden publicar o programar anuncios, archivos y tareas, editarlos y borrarlos. No pone notas. Tu usuario y tu contraseña los escribes tú en la web de tu universidad. La sesión se guarda solo en tu ordenador. No tiene relación con Blackboard, Anthology ni ninguna universidad.",
   "author": {

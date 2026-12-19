@@ -8,14 +8,13 @@ from datetime import datetime, timezone
 from statistics import mean, median
 
 from .blackboard_client import (
-    BlackboardClient, BlackboardUnavailable, _strip_html, fmt_date, parse_date,
+    BlackboardClient, BlackboardNotFound, BlackboardUnavailable, _strip_html, fmt_date, parse_date,
 )
 from .curso import (
     V1, V2, _columnas, _es_entrega, _nombre, buscar_elemento, sesion_curso, subir_temporal, texto_html, validar_id,
 )
 
 PRIVACIDAD = "menos de 5 notas: no se muestra para proteger la privacidad"
-SIN_ACCESO = "no se pudo consultar. Comprueba tus permisos en el curso."
 
 
 def _exigir_profesor(curso):
@@ -32,7 +31,7 @@ async def _curso(client: BlackboardClient, internal_id):
 async def _sesion_profesor(client, internal_id):
     sesion, curso = await sesion_curso(client, internal_id)
     _exigir_profesor(curso)
-    return sesion
+    return sesion, curso
 
 
 def _fecha_futura(valor, campo):
@@ -83,7 +82,7 @@ def _disponibilidad_contenido(inicio):
 
 
 async def crear_anuncio(client: BlackboardClient, internal_id, titulo, texto, publicar_el="", hasta=""):
-    sesion = await _sesion_profesor(client, internal_id)
+    sesion, _ = await _sesion_profesor(client, internal_id)
     if not titulo.strip() or not texto.strip():
         raise ValueError("Indica el título y el texto del anuncio.")
     inicio = _fecha_futura(publicar_el, "publicar_el")
@@ -101,7 +100,7 @@ async def _destino(client, internal_id, carpeta):
     if not carpeta:
         return None
     elementos = await client._results(
-        f"{base}?recursive=true&fields=id,title,contentHandler&limit=100", strict=True,
+        f"{base}?recursive=true&fields=id,title,contentHandler&limit=100", "las carpetas del curso", strict=True,
     )
     carpetas = []
     for item in elementos:
@@ -115,7 +114,7 @@ async def _destino(client, internal_id, carpeta):
 
 
 async def subir_archivo(client: BlackboardClient, internal_id, ruta_archivo, titulo="", carpeta="", visible_desde=""):
-    sesion = await _sesion_profesor(client, internal_id)
+    sesion, _ = await _sesion_profesor(client, internal_id)
     inicio = _fecha_futura(visible_desde, "visible_desde")
     padre = await _destino(client, internal_id, carpeta)
     destino = f"{V1}/{internal_id}/contents" + (f"/{padre}/children" if padre else "")
@@ -127,15 +126,32 @@ async def subir_archivo(client: BlackboardClient, internal_id, ruta_archivo, tit
     return _publicacion(client, internal_id, "Archivo", datos["title"], creado["id"], inicio)
 
 
+async def _validar_intentos(client, curso, intentos):
+    if type(intentos) is not int or intentos < 1:
+        raise ValueError("Indica un número entero de intentos a partir de 1.")
+    if intentos <= 10:
+        return
+    vista = curso.get("_vista")
+    if not vista:
+        detalle = await client._get_json(f"/learn/api/public/v3/courses/{curso['internal_id']}?fields=ultraStatus",
+                                         "la vista del curso")
+        vista = detalle.get("ultraStatus")
+    if vista in ("Ultra", "UltraPreview"):
+        raise ValueError("En Ultra se admiten como máximo 10 intentos por tarea.")
+    if vista != "Classic":
+        raise ValueError("No se pudo comprobar si el curso permite más de 10 intentos. No se ha creado la tarea.")
+    if intentos > 2**31 - 1:  # attemptsAllowed es int32 en createAssignment.
+        raise ValueError("El número de intentos supera el máximo de la API de Blackboard (2147483647).")
+
+
 async def crear_tarea(client, internal_id, titulo, instrucciones="", fecha_entrega="", puntos=10,
                       intentos=1, carpeta="", visible_desde="", archivo=""):
-    sesion = await _sesion_profesor(client, internal_id)
+    sesion, curso = await _sesion_profesor(client, internal_id)
     if not titulo.strip():
         raise ValueError("Indica el título de la tarea.")
     if not math.isfinite(puntos) or puntos < 0:
         raise ValueError("Indica un número de puntos mayor o igual que cero.")
-    if type(intentos) is not int or intentos < 1:
-        raise ValueError("Indica un número entero de intentos a partir de 1.")
+    await _validar_intentos(client, curso, intentos)
     inicio = _fecha_futura(visible_desde, "visible_desde")
     entrega = _fecha_futura(fecha_entrega, "fecha_entrega")
     datos = {"title": titulo.strip(), "availability": _disponibilidad_contenido(inicio),
@@ -163,7 +179,7 @@ def _ruta_elemento(internal_id, tipo, id):
 
 
 async def editar(client, internal_id, tipo, id, titulo="", texto="", visible_desde="", fecha_entrega=""):
-    sesion = await _sesion_profesor(client, internal_id)
+    sesion, _ = await _sesion_profesor(client, internal_id)
     ruta = _ruta_elemento(internal_id, tipo, id)
     if fecha_entrega:
         raise ValueError("La API de contenidos no permite cambiar la fecha de entrega. "
@@ -183,9 +199,12 @@ async def editar(client, internal_id, tipo, id, titulo="", texto="", visible_des
 
 
 async def borrar(client, internal_id, tipo, id):
-    sesion = await _sesion_profesor(client, internal_id)
+    sesion, _ = await _sesion_profesor(client, internal_id)
     ruta = _ruta_elemento(internal_id, tipo, id)
-    elemento = await client._get_json(ruta)
+    try:
+        elemento = await client._get_json(ruta, f"el {tipo}")
+    except BlackboardNotFound as exc:
+        raise ValueError(f"{exc} No se ha borrado nada.") from exc
     if not elemento or not elemento.get("title") or elemento.get("id", id) != id:
         raise BlackboardUnavailable(f"No se pudo identificar el {tipo}. No se ha borrado nada.")
     await client._write("DELETE", ruta, session=sesion)
@@ -197,10 +216,10 @@ async def _pendientes(client, curso, col):
     try:
         intentos = await client._results(
             f"{V2}/{curso['internal_id']}/gradebook/columns/{col['id']}/attempts"
-            "?attemptStatuses=NeedsGrading&fields=status&limit=100", strict=True,
+            "?attemptStatuses=NeedsGrading&fields=status&limit=100", "los intentos pendientes", strict=True,
         )
-    except BlackboardUnavailable:
-        return None
+    except (PermissionError, BlackboardUnavailable) as exc:
+        return str(exc)
     return sum(i.get("status") == "NeedsGrading" for i in intentos)
 
 
@@ -215,8 +234,8 @@ async def pendientes_de_corregir(client: BlackboardClient, internal_id=""):
     async def por_curso(curso):
         try:
             columnas = [col for col in await _columnas(client, curso) if _es_entrega(col)]
-        except BlackboardUnavailable:
-            return [(None, curso["asignatura"], "Libro de calificaciones", None)]
+        except (PermissionError, BlackboardUnavailable) as exc:
+            return [(None, curso["asignatura"], "Libro de calificaciones", str(exc))]
         cantidades = await asyncio.gather(*(_pendientes(client, curso, col) for col in columnas))
         return [(col["grading"].get("due"), curso["asignatura"], _nombre(col), n)
                 for col, n in zip(columnas, cantidades)]
@@ -226,11 +245,11 @@ async def pendientes_de_corregir(client: BlackboardClient, internal_id=""):
     filas.sort(key=lambda f: fecha.timestamp() if (fecha := parse_date(f[0])) else math.inf)
     lineas = ["## Intentos pendientes de corregir", ""]
     for fecha, curso, titulo, cantidad in filas:
-        if cantidad is None:
-            lineas.append(f"- **{curso}** · {titulo}: {SIN_ACCESO}")
+        if isinstance(cantidad, str):
+            lineas.append(f"- **{curso}** · {titulo}: {cantidad}")
         else:
             lineas.append(f"- {fmt_date(fecha) or 'Sin fecha límite'} · **{curso}** · {titulo}: {cantidad}")
-    cantidades = [n for _, _, _, n in filas if n is not None]
+    cantidades = [n for _, _, _, n in filas if isinstance(n, int)]
     if len(cantidades) == len(filas):
         lineas.append(f"\n**Total: {sum(cantidades)}**")
     elif cantidades:
@@ -247,10 +266,10 @@ async def resumen_notas(client: BlackboardClient, internal_id):
         try:
             registros = await client._results(
                 f"{V2}/{internal_id}/gradebook/columns/{col['id']}/users"
-                "?fields=displayGrade,score,status,exempt,corrupt&limit=100", strict=True,
+                "?fields=displayGrade,score,status,exempt,corrupt&limit=100", "las notas de la actividad", strict=True,
             )
-        except BlackboardUnavailable:
-            return inicio + SIN_ACCESO
+        except (PermissionError, BlackboardUnavailable) as exc:
+            return inicio + str(exc)
         notas = []
         pendientes = 0
         for registro in registros:
@@ -283,7 +302,8 @@ async def revisar_curso(client: BlackboardClient, internal_id):
     base = f"{V1}/{internal_id}"
     columnas, contenidos = await asyncio.gather(
         _columnas(client, curso),
-        client._results(f"{base}/contents?recursive=true&fields=title,availability&limit=100", strict=True),
+        client._results(f"{base}/contents?recursive=true&fields=title,availability&limit=100",
+                        "el contenido del curso", strict=True),
     )
     ahora = datetime.now(timezone.utc)
     sin_fecha, sin_puntos, pasadas, ocultos = [], [], [], []
@@ -322,10 +342,12 @@ async def revisar_curso(client: BlackboardClient, internal_id):
     async def tiene_rubrica(col):
         try:
             asociaciones = await client._results(
-                f"{base}/gradebook/columns/{col['id']}/rubrics/associations?fields=id&limit=100", strict=True,
+                f"{base}/gradebook/columns/{col['id']}/rubrics/associations?fields=id&limit=100",
+                "las rúbricas asociadas", strict=True,
             )
             return bool(asociaciones)
-        except BlackboardUnavailable:
+        except (PermissionError, BlackboardUnavailable) as exc:
+            client._avisar(str(exc))
             return None  # Sin permiso o API antigua no equivale a «sin rúbrica».
 
     estado = await asyncio.gather(*(tiene_rubrica(col) for col in entregas))
@@ -336,7 +358,7 @@ async def revisar_curso(client: BlackboardClient, internal_id):
         ("Sin fecha límite", sin_fecha), ("Sin puntos", sin_puntos), ("Fechas límite ya pasadas", pasadas),
         ("Contenido oculto a los alumnos", ocultos), ("Varias entregas el mismo día", coincidencias),
         ("Entregas sin rúbrica asociada", sin_rubrica),
-        ("No se pudo comprobar la rúbrica. Revisa tus permisos", sin_comprobar),
+        ("No se pudo comprobar la rúbrica", sin_comprobar),
     ):
         if problemas:
             lineas.append(f"\n### {titulo}")
@@ -389,7 +411,7 @@ def _texto_rubrica(detalle):
 async def rubricas(client: BlackboardClient, internal_id, rubrica=""):
     curso = await _curso(client, internal_id)
     base = f"{V1}/{internal_id}/rubrics"
-    lista = await client._results(f"{base}?fields=id,title&limit=100", strict=True)
+    lista = await client._results(f"{base}?fields=id,title&limit=100", "las rúbricas del curso", strict=True)
     if not lista:
         return "_No hay rúbricas en este curso._"
     if not rubrica:
@@ -400,7 +422,7 @@ async def rubricas(client: BlackboardClient, internal_id, rubrica=""):
         elegidas = [r for r in lista if r["title"].casefold() == rubrica.casefold()]
     if len(elegidas) != 1:
         raise ValueError("No encuentro una única rúbrica. Usa profesor_rubricas sin filtro y elige su ID.")
-    detalle = await client._get_json(f"{base}/{elegidas[0]['id']}?expand=rows,columns,cells")
+    detalle = await client._get_json(f"{base}/{elegidas[0]['id']}?expand=rows,columns,cells", "la rúbrica")
     if not detalle:
         raise BlackboardUnavailable("No se pudo leer la rúbrica. Comprueba tus permisos en el curso.")
     return _texto_rubrica(detalle)

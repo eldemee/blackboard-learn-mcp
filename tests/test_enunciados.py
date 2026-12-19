@@ -33,7 +33,7 @@ class Enunciados(unittest.IsolatedAsyncioTestCase):
         with patch.object(server, "get_client", return_value=self.client):
             output = await server.ver_enunciados("_1_1", "actividad 5")
         self.client._results.assert_awaited_once_with(
-            "/learn/api/v1/courses/_1_1/contents?limit=100&expand=children")
+            "/learn/api/v1/courses/_1_1/contents?limit=100&expand=children", "el contenido del curso")
         self.assertEqual(output.count("Oferta & demanda"), 1)
         self.assertIn("Explica el cambio.", output)
         self.assertNotIn("privado", output)
